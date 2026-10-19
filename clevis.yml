@@ -86,16 +86,35 @@
     loop_control:
       label: "{{ item.item }}"
 
+  # Binding adds a LUKS keyslot, which needs the existing passphrase. Prompt
+  # for it once (hidden) when there are bindings to add, unless it's already
+  # supplied in clevis_luks_passphrase (e.g. --extra-vars or a vault) for an
+  # unattended run.
+  - name: Prompt for the LUKS passphrase
+    pause:
+      prompt: >-
+        Enter the existing LUKS passphrase to add clevis bindings on:
+        {{ clevis_missing | selectattr('pins') | map(attribute='device') | join(', ') }}
+        (input hidden)
+      echo: false
+    register: clevis_pass_prompt
+    no_log: true
+    when:
+    - clevis_luks_passphrase is not defined
+    - clevis_missing | map(attribute='pins') | map('length') | sum > 0
+
+  - name: Use the prompted passphrase
+    set_fact:
+      clevis_luks_passphrase: "{{ clevis_pass_prompt.user_input }}"
+    no_log: true
+    when: clevis_pass_prompt.user_input is defined
+
   - name: Bind the missing clevis pins
-    # bind needs the device passphrase, which it asks for interactively; -k -
-    # would need it piped in. We can't do that safely from here, so surface the
-    # exact commands to run instead. They're idempotent to re-run.
-    debug:
-      msg: >-
-        To bind {{ pin.pin }} on {{ dev.device }}, run:
-        clevis luks bind -d {{ dev.device }}
-        {% if pin.pin == 'tpm2' %}tpm2 '{{ clevis_tpm2_config | to_json }}'
-        {%- else %}tang '{{ {'url': pin.url} | combine({'thp': pin.thp} if pin.thp is defined else {}) | to_json }}'{% endif %}
+    # argv must evaluate to a real list; -y trust-on-first-use for tang
+    # advertisements (a thp in the config pins it instead), harmless for tpm2.
+    command:
+      argv: "{{ ['clevis', 'luks', 'bind', '-y', '-d', dev.device, '-k', '-'] + ((['tpm2', clevis_tpm2_config | to_json]) if pin.pin == 'tpm2' else (['tang', ({'url': pin.url} | combine({'thp': pin.thp} if pin.thp is defined else {})) | to_json])) }}"
+      stdin: "{{ clevis_luks_passphrase }}"
     loop: "{{ clevis_missing | subelements('pins') }}"
     loop_control:
       loop_var: _pair
@@ -103,7 +122,7 @@
     vars:
       dev: "{{ _pair.0 }}"
       pin: "{{ _pair.1 }}"
-    when: clevis_missing | map(attribute='pins') | map('length') | sum > 0
+    no_log: true
 
   # ---- initramfs SSH unlock (dropbear) ----
   - name: Install the dropbear-unlock dracut module
