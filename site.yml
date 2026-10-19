@@ -3,12 +3,39 @@
 - hosts: localhost
   connection: local
   tasks:
+  - name: Check the machine variant is supported
+    assert:
+      that: machine_variant in machine_variant_features
+      fail_msg: >-
+        machine_variant '{{ machine_variant }}' is not one of
+        {{ machine_variant_features.keys() | join(', ') }}
+
+  # These were replaced by machine_variant and its features.
+  - name: Check for retired settings
+    assert:
+      that: item.key not in hostvars[inventory_hostname]
+      fail_msg: >-
+        {{ item.key }} is no longer used - {{ item.value }}
+    loop: "{{ retired | dict2items }}"
+    loop_control:
+      label: "{{ item.key }}"
+    vars:
+      retired:
+        nonpersonal_pc: personal_data is now off by default - add it to machine_features_enabled for personal machines
+        x2go_server: use machine_variant remote-desktop, or add x2go_server to machine_features_enabled
+        jetbrains_install: jetbrains is now off by default - add it to machine_features_enabled to install the IDEs
+
+  - name: Machine variant
+    debug:
+      msg: "{{ machine_variant }}: {{ machine_features | sort | join(', ') }}"
+
   - name: Check the desktop environment is supported
     assert:
       that: desktop_environment in supported_desktop_environments
       fail_msg: >-
         desktop_environment '{{ desktop_environment }}' is not one of
         {{ supported_desktop_environments | join(', ') }}
+    when: "'desktop' in machine_features"
 
 - import_playbook: config.yml
 - import_playbook: apt.yml
@@ -16,26 +43,32 @@
 
 - import_playbook: packages.yml
 - import_playbook: desktop-cinnamon.yml
-  when: desktop_environment == 'cinnamon'
+  when: "'desktop' in machine_features and desktop_environment == 'cinnamon'"
 - import_playbook: desktop-mate.yml
-  when: desktop_environment == 'mate'
+  when: "'desktop' in machine_features and desktop_environment == 'mate'"
 - import_playbook: keepass.yml
+  when: "'desktop' in machine_features"
 - import_playbook: yubico.yml
 
 - import_playbook: firefox.yml
+  when: "'desktop' in machine_features"
 - import_playbook: thunderbird.yml
+  when: "'desktop' in machine_features"
 - import_playbook: syncthing.yml
-  when: not nonpersonal_pc|default(False)
+  when: "'personal_data' in machine_features"
 - import_playbook: vscode.yml
+  when: "'desktop' in machine_features"
 - import_playbook: podman.yml
 - import_playbook: docker-compose.yml
 - import_playbook: podman-desktop.yml
+  when: "'desktop' in machine_features"
 - import_playbook: pyenv.yml
 
 - import_playbook: golang.yml
 - import_playbook: jetbrains.yml
-  when: jetbrains_install|default(True)|bool
+  when: "'jetbrains' in machine_features"
 - import_playbook: freecad.yml
+  when: "'desktop' in machine_features"
 - import_playbook: rust.yml
 
 - import_playbook: bwrap.yml
@@ -45,7 +78,7 @@
 - import_playbook: libvirt.yml
 
 - import_playbook: x2go-server.yml
-  when: x2go_server|default(False)
+  when: "'x2go_server' in machine_features"
 
 #- import_playbook: opensnitch.yml
 
@@ -87,8 +120,9 @@
 # TODO: figure out how to pull the desktop config
 # TODO: auto-setup Firefox profiles
 - import_playbook: gtk-themes.yml
+  when: "'desktop' in machine_features and 'personalization' in machine_features"
 - import_playbook: dconf-restore-cinnamon.yml
-  when: not nonpersonal_pc|default(False) and desktop_environment == 'cinnamon'
+  when: "'desktop' in machine_features and 'personalization' in machine_features and desktop_environment == 'cinnamon'"
 - import_playbook: dconf-restore-mate.yml
-  when: not nonpersonal_pc|default(False) and desktop_environment == 'mate'
+  when: "'desktop' in machine_features and 'personalization' in machine_features and desktop_environment == 'mate'"
 - import_playbook: user.yml

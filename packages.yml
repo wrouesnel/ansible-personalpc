@@ -66,6 +66,33 @@
 #       - clevis-udisks2
 #       state: latest
 
+# Command line tools - installed on every machine variant.
+- hosts: localhost
+  connection: local
+  become: true
+  tasks:
+  - name: Command line tools
+    package:
+      name:
+      - default-jdk
+      - lnav
+      - cloud-guest-utils
+      - graphviz
+      - dhcping
+      - htop
+      - iotop
+      - ovmf
+      - p11-kit
+      - p11-kit-modules
+      - rclone
+      - sysstat
+      - imagemagick
+      # Serial comm package
+      - tio
+      - netperf
+      - flent
+      state: latest
+
 # Desktop packages. Applicable to every desktop environment - the environment
 # itself is installed by desktop-<name>.yml.
 - hosts: localhost
@@ -80,19 +107,7 @@
       - libreoffice
       - gimp
       - audacity
-      - default-jdk
-      - lnav
-      - cloud-guest-utils
       - gparted
-      - graphviz
-      - dhcping
-      - htop
-      - iotop
-      - ovmf
-      - p11-kit
-      - p11-kit-modules
-      - rclone
-      - sysstat
       - wireshark
       - v4l-utils
       - xclip
@@ -103,6 +118,7 @@
       - system-config-printer
       - simplescreenrecorder
       state: latest
+    when: "'desktop' in machine_features"
 
 # Personalization packages - the applications I use.
 - hosts: localhost
@@ -115,15 +131,11 @@
       - calibre
       - blender
       - dosbox
-      - imagemagick
       - openshot-qt
       - samba
       - shotwell
       - shutter
       - xournal
-      - zeal
-      # Serial comm package
-      - tio
       - kicad
       - kicad-templates
       - kicad-libraries
@@ -131,12 +143,11 @@
       - kicad-symbols
       - kicad-packages3d
       - sigrok
-      - netperf
-      - flent
       - wireshark
       # Zeal docs
       - zeal
       state: latest
+    when: "'desktop' in machine_features"
 
 # Build Packages - things I've added
 - hosts: localhost

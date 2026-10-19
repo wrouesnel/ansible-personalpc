@@ -32,8 +32,6 @@
   
   - name: Install syncthing
     apt:
-      name:
-      - syncthing
-      - syncthing-gtk
+      name: "{{ ['syncthing'] + (['syncthing-gtk'] if 'desktop' in machine_features else []) }}"
       update_cache: true
       state: latest

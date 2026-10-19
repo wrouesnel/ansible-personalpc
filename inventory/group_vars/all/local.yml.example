@@ -4,7 +4,7 @@
 #   cp inventory/group_vars/all/local.yml.example inventory/group_vars/all/local.yml
 #
 # local.yml is git-ignored, so secrets and internal names belong there and
-# never in shared.yml. Everything below is optional - leave a setting out to
+# never in defaults.yml. Everything below is optional - leave a setting out to
 # get the default.
 
 # GitHub API token for the github_releases lookup. Without one, a full run can
@@ -12,19 +12,22 @@
 # is enough, or use the GitHub CLI's: gh auth token
 #github_releases_auth_token: "<token>"
 
+# Machine variant: desktop (default), remote-desktop or console-only. Each
+# variant enables a set of features - see machine_variant_features in
+# defaults.yml.
+#machine_variant: remote-desktop
+
+# Features to add to or remove from this machine's variant.
+#machine_features_enabled:
+#- jetbrains        # a multi-GB download
+#- personal_data    # syncthing
+#machine_features_disabled:
+#- personalization  # dconf and GTK settings
+#- x2go_server
+
 # Desktop environment to install and restore settings for: cinnamon (default)
-# or mate. See supported_desktop_environments in shared.yml.
+# or mate. See supported_desktop_environments in defaults.yml.
 #desktop_environment: mate
-
-# Machines which don't get personal data. Skips syncthing and the dconf restore.
-#nonpersonal_pc: true
-
-# Install the X2Go server (x2go-server.yml).
-#x2go_server: true
-
-# Install the JetBrains IDEs (jetbrains.yml). Defaults to true (shared.yml);
-# set false on machines which don't need them - it's a multi-GB download.
-#jetbrains_install: false
 
 network:
   # Local network domain. When set:
@@ -34,7 +37,7 @@ network:
   #   (unless registry_mirrors below sets mirrors for it)
   #domain: home.example.com
 
-  # The libvirt default network. Defaults to 192.168.122.1/24 (shared.yml).
+  # The libvirt default network. Defaults to 192.168.122.1/24 (defaults.yml).
   #vm_network: 192.168.122.1/24
 
 # Explicit podman registry mirrors, per registry.

@@ -1,3 +1,5 @@
+# Defaults for every machine. local.yml overrides these - group_vars files load
+# in name order, so this file must sort before local.yml.
 files_dir: "{{playbook_dir}}/files"
 
 home_dir: "{{ lookup('env', 'HOME') }}"
@@ -17,8 +19,36 @@ persistent_user_config:
 
 apt_keyring_dir: /etc/apt/keyrings
 
-# Install the JetBrains IDEs listed in jetbrains.yml.
-jetbrains_install: true
+# Machine variant: one of the machine_variant_features keys. Each variant
+# enables a set of features, which site.yml gates the playbooks on.
+machine_variant: desktop
+
+#
+# Features:
+#   desktop         desktop environment and GUI applications
+#   personalization dconf and GTK settings (needs desktop)
+#   jetbrains       the JetBrains IDEs listed in jetbrains.yml
+#   x2go_server     the X2Go server, for remote desktop sessions
+#   personal_data   syncthing
+#
+# jetbrains and personal_data are off in every variant - turn them on with
+# machine_features_enabled in local.yml.
+machine_variant_features:
+  desktop:
+  - desktop
+  - personalization
+  remote-desktop:
+  - desktop
+  - personalization
+  - x2go_server
+  console-only: []
+
+# The features enabled on this machine: its variant's features, adjusted by
+# machine_features_enabled and machine_features_disabled from local.yml.
+machine_features: >-
+  {{ (machine_variant_features[machine_variant]
+      + machine_features_enabled | default([]))
+     | difference(machine_features_disabled | default([])) }}
 
 # Desktop environment to install and configure. Each one has a
 # desktop-<name>.yml and dconf-restore-<name>.yml playbook.

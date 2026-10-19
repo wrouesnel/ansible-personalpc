@@ -23,6 +23,7 @@
       DCONF_BACKUP: "{{ [persistent_user_config.linux.shared, dconf_backup_files[desktop_environment]] | path_join }}"
     register: dconf_pull
     changed_when: dconf_pull.stdout == 'changed'
+    when: "'desktop' in machine_features and 'personalization' in machine_features"
 
   - name: Collect local gtk-3.0 config
     copy:
@@ -31,3 +32,4 @@
       dest: >-
         {{ [ files_dir, "home", ".config", "gtk-3.0", "gtk.css" ] | path_join }}
       remote_src: true
+    when: "'desktop' in machine_features and 'personalization' in machine_features"
