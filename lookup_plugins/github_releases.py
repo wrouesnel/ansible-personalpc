@@ -40,8 +40,10 @@ class LookupModule(LookupBase):
         num_results = kwargs.get("latest",None)
 
         auth = None
+        # Lookups get variables untemplated, so a token read from a keyring
+        # with lookup('pipe', ...) would otherwise arrive as the expression.
         if "github_releases_auth_token" in variables:
-            auth = Auth.Token(variables["github_releases_auth_token"])
+            auth = Auth.Token(self._templar.template(variables["github_releases_auth_token"]))
 
         g = Github(auth=auth)
 

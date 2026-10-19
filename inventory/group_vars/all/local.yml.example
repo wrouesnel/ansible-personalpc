@@ -11,6 +11,8 @@
 # hit GitHub's anonymous rate limit (60 requests/hour). A token with no scopes
 # is enough, or use the GitHub CLI's: gh auth token
 #github_releases_auth_token: "<token>"
+# Or read it from the login keyring rather than storing it on disk:
+#github_releases_auth_token: "{{ lookup('pipe', 'secret-tool lookup service github-api-token user <user>') }}"
 
 # Machine variant: desktop (default), remote-desktop or console-only. Each
 # variant enables a set of features - see machine_variant_features in
