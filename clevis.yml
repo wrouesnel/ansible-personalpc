@@ -1,0 +1,175 @@
+---
+# Clevis-based disk unlock (opt-in: clevis_unlock in local.yml).
+#
+# Adds automatic/assisted unlock to the existing LUKS device(s) that hold the
+# disk encryption keys, WITHOUT removing the console passphrase - clevis binds
+# to spare LUKS keyslots, so entering the passphrase on the console keeps
+# working as a fallback.
+#
+# Three unlock paths:
+#   console  - the existing systemd-ask-password prompt (unchanged)
+#   tang     - network unlock from the tang server(s) in clevis_tang_servers
+#   tpm2     - unattended unlock from this machine's TPM (clevis_tpm2)
+#   ssh      - a dropbear server in the initramfs you can connect to and type
+#              the passphrase into (clevis_ssh_unlock)
+#
+# The LUKS devices to bind are listed per-machine in clevis_luks_devices
+# (local.yml) - e.g. the ZFS keystore zvol /dev/zvol/<pool>/keystore. The pool
+# name is machine-specific, so it stays out of this repo.
+#
+# WARNING: this changes the boot path and can only be fully verified by
+# rebooting. dracut keeps the previous initramfs, so a failed unlock config can
+# be recovered by booting the previous entry and re-running with the console
+# passphrase.
+- hosts: localhost
+  connection: local
+  become: true
+  vars:
+    clevis_tang_servers: []
+    clevis_tpm2: false
+    clevis_ssh_unlock: false
+    clevis_ssh_port: 22
+    clevis_tpm2_config:
+      pcr_ids: "7"
+    dropbear_unlock_module_dir: /usr/lib/dracut/modules.d/90dropbear-unlock
+  tasks:
+  - name: Check the unlock config is usable
+    assert:
+      that:
+      - clevis_luks_devices | default([]) | length > 0
+      - clevis_tpm2 or (clevis_tang_servers | length > 0)
+      fail_msg: >-
+        Set clevis_luks_devices (the LUKS device(s) to bind) and at least one
+        of clevis_tpm2 or clevis_tang_servers in local.yml.
+
+  - name: Install the clevis packages
+    package:
+      name:
+      - clevis
+      - clevis-luks
+      - clevis-tpm2
+      - clevis-dracut
+      - clevis-systemd
+      - dracut-network
+      state: latest
+
+  - name: Install dropbear for the initramfs SSH unlock
+    package:
+      name: dropbear-bin
+      state: latest
+    when: clevis_ssh_unlock
+
+  # clevis luks bind adds a keyslot; it needs the current passphrase to do so.
+  # It's prompted for interactively, so a real bind can't run unattended here -
+  # instead report what's missing and let the operator bind it. Each pin is an
+  # independent keyslot, so any bound method can unlock on its own.
+  - name: Read the existing clevis bindings
+    command: clevis luks list -d {{ item }}
+    register: clevis_existing
+    changed_when: false
+    failed_when: false
+    loop: "{{ clevis_luks_devices }}"
+    loop_control:
+      label: "{{ item }}"
+
+  - name: Work out which bindings are missing
+    set_fact:
+      clevis_missing: >-
+        {{ clevis_missing | default([]) + [{
+             'device': item.item,
+             'pins': (([{'pin': 'tpm2', 'cfg': clevis_tpm2_config}] if clevis_tpm2
+                       and 'tpm2' not in item.stdout else [])
+                    + (clevis_tang_servers | rejectattr('url', 'in', item.stdout)
+                       | map('combine', {'pin': 'tang'}) | list))
+           }] }}
+    loop: "{{ clevis_existing.results }}"
+    loop_control:
+      label: "{{ item.item }}"
+
+  - name: Bind the missing clevis pins
+    # bind needs the device passphrase, which it asks for interactively; -k -
+    # would need it piped in. We can't do that safely from here, so surface the
+    # exact commands to run instead. They're idempotent to re-run.
+    debug:
+      msg: >-
+        To bind {{ pin.pin }} on {{ dev.device }}, run:
+        clevis luks bind -d {{ dev.device }}
+        {% if pin.pin == 'tpm2' %}tpm2 '{{ clevis_tpm2_config | to_json }}'
+        {%- else %}tang '{{ {'url': pin.url} | combine({'thp': pin.thp} if pin.thp is defined else {}) | to_json }}'{% endif %}
+    loop: "{{ clevis_missing | subelements('pins') }}"
+    loop_control:
+      loop_var: _pair
+      label: "{{ _pair.0.device }} {{ _pair.1.pin }}"
+    vars:
+      dev: "{{ _pair.0 }}"
+      pin: "{{ _pair.1 }}"
+    when: clevis_missing | map(attribute='pins') | map('length') | sum > 0
+
+  # ---- initramfs SSH unlock (dropbear) ----
+  - name: Install the dropbear-unlock dracut module
+    when: clevis_ssh_unlock
+    block:
+    - name: Ensure the module and config directories exist
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+      - "{{ dropbear_unlock_module_dir }}"
+      - /etc/dropbear-unlock
+
+    - name: Install the dracut module files
+      copy:
+        src: "files/dracut/modules.d/90dropbear-unlock/{{ item }}"
+        dest: "{{ dropbear_unlock_module_dir }}/{{ item }}"
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+      - module-setup.sh
+      - dropbear-unlock.sh
+      - dropbear-unlock.service
+      notify: rebuild initramfs
+
+    - name: Write the dropbear-unlock config
+      template:
+        src: etc/dropbear-unlock/config.j2
+        dest: /etc/dropbear-unlock/config
+        owner: root
+        group: root
+        mode: "0644"
+      notify: rebuild initramfs
+
+    # dropbear uses its own host key format. Generate persistent keys so the
+    # host identity is stable across initramfs rebuilds.
+    - name: Generate the dropbear host keys
+      command: dropbearkey -t {{ item }} -f /etc/dropbear-unlock/dropbear_{{ item }}_host_key
+      args:
+        creates: /etc/dropbear-unlock/dropbear_{{ item }}_host_key
+      loop:
+      - ed25519
+      - rsa
+      notify: rebuild initramfs
+
+  - name: Configure dracut for clevis unlock
+    copy:
+      dest: /etc/dracut.conf.d/90-clevis-unlock.conf
+      owner: root
+      group: root
+      mode: "0644"
+      content: |
+        # ANSIBLE MANAGED (clevis.yml)
+        add_dracutmodules+=" clevis {{ 'clevis-pin-tpm2 ' if clevis_tpm2 else '' }}{{ 'clevis-pin-tang ' if clevis_tang_servers else '' }}"
+        {% if clevis_tang_servers or clevis_ssh_unlock %}
+        add_dracutmodules+=" network {{ 'dropbear-unlock ' if clevis_ssh_unlock else '' }}"
+        kernel_cmdline+=" rd.neednet=1 ip=dhcp "
+        {% endif %}
+    notify: rebuild initramfs
+
+  handlers:
+  # dracut -f rebuilds the current kernel's initramfs. The previous initramfs
+  # is kept (.bak / the previous boot entry) so a bad build is recoverable.
+  - name: rebuild initramfs
+    command: dracut --force

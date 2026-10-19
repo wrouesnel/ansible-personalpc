@@ -19,6 +19,10 @@ persistent_user_config:
 
 apt_keyring_dir: /etc/apt/keyrings
 
+# Clevis disk unlock (clevis.yml). Opt-in per machine in local.yml, since it
+# needs the machine's LUKS device(s) and binds the boot path. Off by default.
+clevis_unlock: false
+
 # LLVM/Clang version clang.yml installs from apt.llvm.org, per Ubuntu release.
 # apt.llvm.org only publishes some versions for each release.
 clang_versions:

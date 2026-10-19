@@ -1,0 +1,22 @@
+[Unit]
+Description=dropbear SSH server for initramfs disk unlock
+DefaultDependencies=no
+Wants=network-online.target systemd-ask-password-console.path
+After=network-online.target
+Before=cryptsetup.target
+ConditionPathExists=/etc/dropbear/dropbear_ed25519_host_key
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/dropbear-unlock/config
+# -F foreground, -E log to stderr, -j/-k no port forwarding, -B allow
+# blank-password login, -c forced command (the unlock agent). NOT -s (that
+# disables password logins) or -g (disables root password login).
+ExecStart=/usr/sbin/dropbear -F -E -j -k -B -p ${DROPBEAR_PORT} \
+    -c /bin/dropbear-unlock \
+    -r /etc/dropbear/dropbear_ed25519_host_key \
+    -r /etc/dropbear/dropbear_rsa_host_key
+KillMode=process
+
+[Install]
+WantedBy=initrd.target

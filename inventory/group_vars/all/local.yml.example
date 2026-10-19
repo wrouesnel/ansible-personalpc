@@ -47,3 +47,28 @@ network:
 #  docker.io:
 #    mirrors:
 #    - mirror.example.com/docker.io
+
+# Clevis disk unlock (clevis.yml). Opt-in; adds tang/tpm2/ssh unlock to the
+# LUKS device(s) that hold the disk keys, alongside the console passphrase.
+#clevis_unlock: true
+
+# The LUKS device(s) to bind. For a ZFS-on-LUKS-keystore install this is the
+# keystore zvol; the pool name is machine-specific, so it lives here, not in
+# the repo. Find it with: lsblk -o NAME,FSTYPE | grep crypto_LUKS
+#clevis_luks_devices:
+#- /dev/zvol/<pool>/keystore
+
+# Bind the TPM for unattended unlock on this machine's own hardware.
+#clevis_tpm2: true
+
+# Tang servers for network unlock. Give the thp (advertisement thumbprint) to
+# pin the server; omit it to trust-on-first-use when you bind.
+#clevis_tang_servers:
+#- url: http://tang.<domain>:7500
+#  #thp: "<thumbprint>"
+
+# Run a dropbear SSH server in the initramfs to type the passphrase remotely.
+# Blank-password root login: any client reaching clevis_ssh_port can submit a
+# passphrase (the disk stays encrypted until a correct one is entered).
+#clevis_ssh_unlock: true
+#clevis_ssh_port: 2222
