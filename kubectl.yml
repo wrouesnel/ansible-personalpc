@@ -3,10 +3,16 @@
   connection: local
   become: true
   tasks:
+  # apt ignores keyrings without an .asc or .gpg extension.
+  - name: Remove the old K8S key
+    file:
+      path: "{{apt_keyring_dir}}/kubernetes-apt-keyring.key"
+      state: absent
+
   - name: Download K8S Deb Key
     get_url:
       url: "https://pkgs.k8s.io/core:/stable:/v1.32/deb/Release.key"
-      dest: "{{apt_keyring_dir}}/kubernetes-apt-keyring.key"
+      dest: "{{apt_keyring_dir}}/kubernetes-apt-keyring.asc"
       # Always refetch so upstream key rotations are picked up.
       force: true
 
@@ -14,7 +20,7 @@
     apt_repository:
       filename: k8s
       repo: >
-        deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.key] https://pkgs.k8s.io/core:/stable:/v1.32/deb/ /
+        deb [signed-by={{apt_keyring_dir}}/kubernetes-apt-keyring.asc] https://pkgs.k8s.io/core:/stable:/v1.32/deb/ /
 
   - name: Install K8S tools
     package:

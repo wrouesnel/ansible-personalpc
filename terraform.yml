@@ -3,6 +3,12 @@
   connection: local
   become: true
   tasks:
+  # apt ignores keyrings without an .asc or .gpg extension.
+  - name: Remove the old OpenTofu repository key
+    file:
+      path: "{{apt_keyring_dir}}/opentofu-repo.gpg.key"
+      state: absent
+
   - name: Download OpenTofu GPG key
     get_url:
       url: "{{item.src}}"
@@ -11,15 +17,15 @@
     - src: https://get.opentofu.org/opentofu.gpg
       dest: opentofu.gpg
     - src: https://packages.opentofu.org/opentofu/tofu/gpgkey
-      dest: opentofu-repo.gpg.key
+      dest: opentofu-repo.asc
 
   - name: Install OpenTofu
     apt_repository:
       filename: opentofu
       repo: "{{item}}"
     loop:
-    - deb [signed-by={{apt_keyring_dir}}/opentofu.gpg,{{apt_keyring_dir}}/opentofu-repo.gpg.key] https://packages.opentofu.org/opentofu/tofu/any/ any main
-    - deb-src [signed-by={{apt_keyring_dir}}/opentofu.gpg,{{apt_keyring_dir}}/opentofu-repo.gpg.key] https://packages.opentofu.org/opentofu/tofu/any/ any main
+    - deb [signed-by={{apt_keyring_dir}}/opentofu.gpg,{{apt_keyring_dir}}/opentofu-repo.asc] https://packages.opentofu.org/opentofu/tofu/any/ any main
+    - deb-src [signed-by={{apt_keyring_dir}}/opentofu.gpg,{{apt_keyring_dir}}/opentofu-repo.asc] https://packages.opentofu.org/opentofu/tofu/any/ any main
 
   - name: Install packages
     package:

@@ -19,6 +19,12 @@ persistent_user_config:
 
 apt_keyring_dir: /etc/apt/keyrings
 
+# LLVM/Clang version clang.yml installs from apt.llvm.org, per Ubuntu release.
+# apt.llvm.org only publishes some versions for each release.
+clang_versions:
+  noble: 18
+  resolute: 21
+
 # Machine variant: one of the machine_variant_features keys. Each variant
 # enables a set of features, which site.yml gates the playbooks on.
 machine_variant: desktop

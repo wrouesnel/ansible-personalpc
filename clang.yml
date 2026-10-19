@@ -1,12 +1,28 @@
-# Install Clang 18
+# Install Clang from apt.llvm.org, at the version clang_versions gives for this
+# Ubuntu release.
 - hosts: localhost
   connection: local
   become: true
+  vars:
+    clang_version: "{{ clang_versions[ansible_distribution_release] }}"
   tasks:
+  - name: Check there's a Clang version for this Ubuntu release
+    assert:
+      that: ansible_distribution_release in clang_versions
+      fail_msg: >-
+        clang_versions has no entry for {{ ansible_distribution_release }} -
+        add the newest version apt.llvm.org publishes for it
+
+  # apt ignores keyrings without an .asc or .gpg extension.
+  - name: Remove the old Clang key
+    file:
+      path: "{{apt_keyring_dir}}/llvm-snapshot.gpg.key"
+      state: absent
+
   - name: Download Clang Key
     get_url:
       url: https://apt.llvm.org/llvm-snapshot.gpg.key
-      dest: "{{apt_keyring_dir}}/llvm-snapshot.gpg.key"
+      dest: "{{apt_keyring_dir}}/llvm-snapshot.asc"
       # Always refetch so upstream key rotations are picked up.
       force: true
 
@@ -15,8 +31,8 @@
       filename: llvm-snapshot
       repo: "{{item}}"
     loop:
-    - deb [arch=amd64 signed-by={{apt_keyring_dir}}/llvm-snapshot.gpg.key] http://apt.llvm.org/{{ansible_distribution_release}}/ llvm-toolchain-{{ansible_distribution_release}}-18 main
-    - deb-src [arch=amd64 signed-by={{apt_keyring_dir}}/llvm-snapshot.gpg.key] http://apt.llvm.org/{{ansible_distribution_release}}/ llvm-toolchain-{{ansible_distribution_release}}-18 main
+    - deb [arch=amd64 signed-by={{apt_keyring_dir}}/llvm-snapshot.asc] https://apt.llvm.org/{{ansible_distribution_release}}/ llvm-toolchain-{{ansible_distribution_release}}-{{clang_version}} main
+    - deb-src [arch=amd64 signed-by={{apt_keyring_dir}}/llvm-snapshot.asc] https://apt.llvm.org/{{ansible_distribution_release}}/ llvm-toolchain-{{ansible_distribution_release}}-{{clang_version}} main
 
   - name: Install packages 
     package:
@@ -75,4 +91,4 @@
       - libclang-rt-{{item}}-dev-wasm32
       - libclang-rt-{{item}}-dev-wasm64
     loop:
-    - 18
+    - "{{ clang_version }}"

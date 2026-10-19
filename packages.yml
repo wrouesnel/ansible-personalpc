@@ -33,6 +33,7 @@
       - xxd
       - gzip
       - xz-utils
+      - unzip
       - libnss3-tools
       - etherwake
       - jq
