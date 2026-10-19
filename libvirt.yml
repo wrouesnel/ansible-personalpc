@@ -204,7 +204,10 @@
     register: libvirt_resolved
     changed_when: libvirt_resolved.stdout == 'changed'
 
-  - name: ensure resolved.conf.d exists
+  # User-session VMs (qemu:///session) join the default network through
+  # qemu-bridge-helper, which attaches their tap device to virbr0:
+  #   <interface type='bridge'><source bridge='virbr0'/></interface>
+  - name: ensure /etc/qemu exists
     file:
       path: /etc/qemu
       owner: root
@@ -212,7 +215,6 @@
       mode: "0755"
       state: directory
 
-  # TODO: apt settings to persist the bridge helper
   - name: setup bridge helper
     copy:
       dest: /etc/qemu/bridge.conf
@@ -222,10 +224,29 @@
       group: root
       mode: "0644"
 
-  - name: ensure bridge helper is setuid
-    file:
-      path: /usr/lib/qemu/qemu-bridge-helper
-      mode: u+s
+  # The helper needs to be setuid root to create the tap device. A
+  # statoverride keeps the bit across qemu-system-common upgrades.
+  - name: Check for the bridge helper statoverride
+    command: dpkg-statoverride --list /usr/lib/qemu/qemu-bridge-helper
+    register: bridge_helper_statoverride
+    failed_when: bridge_helper_statoverride.rc > 1
+    changed_when: false
+    check_mode: false
+
+  - name: Make the bridge helper setuid
+    command: dpkg-statoverride --update --add root root 4755 /usr/lib/qemu/qemu-bridge-helper
+    when: bridge_helper_statoverride.rc != 0
+
+  # kvm gives /dev/kvm and /dev/vhost-net to session VMs started outside a
+  # local desktop login (ssh, X2Go), which logind's uaccess doesn't cover.
+  # libvirt lets the user manage the system networks.
+  - name: Add the user to the libvirt and kvm groups
+    user:
+      name: "{{ lookup('env', 'USER') }}"
+      groups:
+      - libvirt
+      - kvm
+      append: true
 
   handlers:
   - name: restart systemd-resolved
