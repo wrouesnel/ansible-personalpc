@@ -6,10 +6,27 @@ This is my personal PC setup and homogenization library.
 
 New Workstations consist of a bare Ubuntu Install running Cinnamon.
 
-Before the first run, copy `inventory/group_vars/all/local.yml.example` to
-`local.yml` in the same directory and fill in the settings for this machine
-(GitHub token, desktop environment, network domain...). `local.yml` is
-git-ignored; keep secrets and internal names there.
+Before the first run, give the machine its settings (GitHub token, desktop
+environment, network domain...), starting from
+`inventory/group_vars/all/local.yml.example`. They hold internal names, so
+keep them out of this public repo in one of two ways:
+
+- **A settings repo (preferred):** a private git repo laid out as an Ansible
+  inventory, cloned or symlinked to `local/` in this checkout (git-ignored).
+  `ansible.cfg` loads it as a second inventory source, so its
+  `group_vars/all/*.yml` override `defaults.yml`:
+
+      local/
+        hosts.yml              # stub, "all: {}" - makes it an inventory source
+        group_vars/all/local.yml
+
+      git clone <your-settings-repo> local
+
+  The settings stay versioned with the machine instead of only in this
+  checkout. Without a `local/`, runs warn that it can't be parsed and use the
+  defaults.
+- **A local file:** copy the example to `local.yml` next to it. It's
+  git-ignored, and a settings repo overrides it.
 
 Each machine is one of three variants, chosen by the `machine_variant`
 variable (set it in `local.yml` or with `-e machine_variant=console-only`):
