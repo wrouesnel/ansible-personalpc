@@ -111,7 +111,9 @@
     command:
       argv: "{{ ['clevis', 'luks', 'bind', '-y', '-d', dev.device, '-k', '-'] + ((['tpm2', clevis_tpm2_config | to_json]) if pin.pin == 'tpm2' else (['tang', ({'url': pin.url} | combine({'thp': pin.thp} if pin.thp is defined else {})) | to_json])) }}"
       stdin: "{{ clevis_luks_passphrase }}"
-    loop: "{{ clevis_missing | subelements('pins') }}"
+    # The loop is templated before any when: (e.g. site.yml's clevis_unlock),
+    # so it must cope with the earlier tasks having been skipped.
+    loop: "{{ clevis_missing | default([]) | subelements('pins') }}"
     loop_control:
       loop_var: _pair
       label: "{{ _pair.0.device }} {{ _pair.1.pin }}"
