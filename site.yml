@@ -63,6 +63,7 @@
 - import_playbook: podman-desktop.yml
   when: "'desktop' in machine_features"
 - import_playbook: pyenv.yml
+- import_playbook: nvm.yml
 
 - import_playbook: golang.yml
 - import_playbook: jetbrains.yml

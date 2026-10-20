@@ -72,3 +72,10 @@ network:
 # passphrase (the disk stays encrypted until a correct one is entered).
 #clevis_ssh_unlock: true
 #clevis_ssh_port: 2222
+
+# Node.js versions installed with nvm (nvm.yml), in nvm syntax, and the one
+# new shells use by default.
+#nvm_node_versions:
+#- lts/*
+#- node
+#nvm_default_node: lts/*

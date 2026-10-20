@@ -1,0 +1,56 @@
+# Node.js via nvm (https://github.com/nvm-sh/nvm). nvm is checked out at its
+# latest release tag, as its install script does, and loaded from .bashrc.
+- hosts: localhost
+  connection: local
+  become: false
+  # nvm_node_versions and nvm_default_node are in group_vars (defaults.yml).
+  vars:
+    nvm_dir: "{{ (home_dir, '.nvm') | path_join }}"
+  tasks:
+  - name: Get the latest nvm release
+    set_fact:
+      nvm_releases: |
+        {{ query("github_releases", user="nvm-sh", repo="nvm", latest=1)[0] }}
+
+  - name: Install nvm
+    ansible.builtin.git:
+      repo: https://github.com/nvm-sh/nvm.git
+      dest: "{{ nvm_dir }}"
+      version: "{{ nvm_releases.in_order[0]['tag_name'] }}"
+
+  - name: Load nvm in shells
+    blockinfile:
+      path: "{{ home_dir }}/.bashrc"
+      marker: "# {mark} ANSIBLE MANAGED BLOCK nvm"
+      block: |
+        export NVM_DIR="{{ nvm_dir }}"
+        [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+        [ -s "$NVM_DIR/bash_completion" ] && . "$NVM_DIR/bash_completion"
+
+  # nvm is a shell function, so each call sources it first. nvm install is a
+  # no-op apart from its output when the version is already present.
+  - name: Install the Node.js versions
+    shell: |
+      export NVM_DIR="{{ nvm_dir }}"
+      . "$NVM_DIR/nvm.sh"
+      before=$(nvm version {{ item | quote }})
+      nvm install {{ item | quote }} >/dev/null
+      after=$(nvm version {{ item | quote }})
+      echo "$after"
+      [ "$before" = "$after" ] || echo CHANGED
+    args:
+      executable: /bin/bash
+    register: nvm_install
+    changed_when: "'CHANGED' in nvm_install.stdout"
+    loop: "{{ nvm_node_versions }}"
+
+  - name: Set the default Node.js version
+    shell: |
+      export NVM_DIR="{{ nvm_dir }}"
+      . "$NVM_DIR/nvm.sh"
+      [ "$(nvm alias default 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | awk '{print $3}')" = {{ nvm_default_node | quote }} ] && exit 0
+      nvm alias default {{ nvm_default_node | quote }} >/dev/null && echo CHANGED
+    args:
+      executable: /bin/bash
+    register: nvm_default
+    changed_when: "'CHANGED' in nvm_default.stdout"
