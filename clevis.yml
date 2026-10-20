@@ -179,7 +179,7 @@
         add_dracutmodules+=" clevis {{ 'clevis-pin-tpm2 ' if clevis_tpm2 else '' }}{{ 'clevis-pin-tang ' if clevis_tang_servers else '' }}"
         {% if clevis_tang_servers or clevis_ssh_unlock %}
         add_dracutmodules+=" network {{ 'dropbear-unlock ' if clevis_ssh_unlock else '' }}"
-        kernel_cmdline+=" rd.neednet=1 ip=dhcp "
+        kernel_cmdline+=" rd.neednet=1 {{ clevis_initramfs_network }} "
         {% endif %}
     notify: rebuild initramfs
 

@@ -73,6 +73,11 @@ network:
 #clevis_ssh_unlock: true
 #clevis_ssh_port: 2222
 
+# How the initramfs gets on the network for tang/ssh (dracut ip= syntax). The
+# default is DHCP; a machine with a static address needs it spelled out, plus
+# a nameserver if the tang URL is a hostname.
+#clevis_initramfs_network: ip=192.0.2.10::192.0.2.1:255.255.255.0::eth0:none nameserver=192.0.2.1
+
 # Node.js versions installed with nvm (nvm.yml), in nvm syntax, and the one
 # new shells use by default.
 #nvm_node_versions:

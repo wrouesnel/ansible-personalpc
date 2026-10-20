@@ -30,6 +30,10 @@ clevis_tpm2_config:
   pcr_ids: "7"
 clevis_ssh_unlock: false
 clevis_ssh_port: 22
+# How the initramfs brings the network up for tang/ssh, as dracut ip= kernel
+# arguments. Machines with a static address set ip=<addr>::<gw>:<mask>::<if>:none
+# and nameserver=<dns> in local.yml.
+clevis_initramfs_network: ip=dhcp
 
 # LLVM/Clang version clang.yml installs from apt.llvm.org, per Ubuntu release.
 # apt.llvm.org only publishes some versions for each release.
