@@ -18,9 +18,11 @@
 # name is machine-specific, so it stays out of this repo.
 #
 # WARNING: this changes the boot path and can only be fully verified by
-# rebooting. dracut keeps the previous initramfs, so a failed unlock config can
-# be recovered by booting the previous entry and re-running with the console
-# passphrase.
+# rebooting. dracut overwrites the initramfs in place (and a machine with one
+# kernel has no older boot entry), so before the first rebuild the current one
+# is copied to /boot/initrd.img-<kernel>.pre-clevis. To recover, edit the GRUB
+# entry at boot to load that file instead, boot with the console passphrase,
+# fix the config and re-run.
 - hosts: localhost
   connection: local
   become: true
@@ -186,7 +188,18 @@
     notify: rebuild initramfs
 
   handlers:
-  # dracut -f rebuilds the current kernel's initramfs. The previous initramfs
-  # is kept (.bak / the previous boot entry) so a bad build is recoverable.
-  - name: rebuild initramfs
+  # dracut --force rebuilds the running kernel's initramfs in place, with no
+  # backup. Keep the pre-clevis one first - force: false so later runs never
+  # replace that known-good copy with a clevis build.
+  - name: back up the pre-clevis initramfs
+    copy:
+      src: /boot/initrd.img-{{ ansible_kernel }}
+      dest: /boot/initrd.img-{{ ansible_kernel }}.pre-clevis
+      remote_src: true
+      force: false
+      mode: preserve
+    listen: rebuild initramfs
+
+  - name: rebuild the initramfs
     command: dracut --force
+    listen: rebuild initramfs
