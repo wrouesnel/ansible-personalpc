@@ -24,13 +24,9 @@
 - hosts: localhost
   connection: local
   become: true
+  # The clevis_* settings default in group_vars (defaults.yml) so local.yml
+  # can override them - play vars would take precedence over local.yml.
   vars:
-    clevis_tang_servers: []
-    clevis_tpm2: false
-    clevis_ssh_unlock: false
-    clevis_ssh_port: 22
-    clevis_tpm2_config:
-      pcr_ids: "7"
     dropbear_unlock_module_dir: /usr/lib/dracut/modules.d/90dropbear-unlock
   tasks:
   - name: Check the unlock config is usable
