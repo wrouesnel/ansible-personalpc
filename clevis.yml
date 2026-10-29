@@ -139,17 +139,21 @@
       - "{{ dropbear_unlock_module_dir }}"
       - /etc/dropbear-unlock
 
+    # dracut keeps these modes in the initramfs; systemd warns about a unit
+    # file marked executable.
     - name: Install the dracut module files
       copy:
-        src: "files/dracut/modules.d/90dropbear-unlock/{{ item }}"
-        dest: "{{ dropbear_unlock_module_dir }}/{{ item }}"
+        src: "files/dracut/modules.d/90dropbear-unlock/{{ item.name }}"
+        dest: "{{ dropbear_unlock_module_dir }}/{{ item.name }}"
         owner: root
         group: root
-        mode: "0755"
+        mode: "{{ item.mode }}"
       loop:
-      - module-setup.sh
-      - dropbear-unlock.sh
-      - dropbear-unlock.service
+      - {name: module-setup.sh, mode: "0755"}
+      - {name: dropbear-unlock.sh, mode: "0755"}
+      - {name: dropbear-unlock.service, mode: "0644"}
+      loop_control:
+        label: "{{ item.name }}"
       notify: rebuild initramfs
 
     - name: Write the dropbear-unlock config
@@ -182,7 +186,9 @@
         # ANSIBLE MANAGED (clevis.yml)
         add_dracutmodules+=" clevis {{ 'clevis-pin-tpm2 ' if clevis_tpm2 else '' }}{{ 'clevis-pin-tang ' if clevis_tang_servers else '' }}"
         {% if clevis_tang_servers or clevis_ssh_unlock %}
-        add_dracutmodules+=" network {{ 'dropbear-unlock ' if clevis_ssh_unlock else '' }}"
+        # systemd-resolved gives the initramfs a resolver (stub resolv.conf fed by
+        # networkd's DNS=), without which tang server hostnames don't resolve.
+        add_dracutmodules+=" network systemd-resolved {{ 'dropbear-unlock ' if clevis_ssh_unlock else '' }}"
         kernel_cmdline+=" rd.neednet=1 {{ clevis_initramfs_network }} "
         {% endif %}
     notify: rebuild initramfs

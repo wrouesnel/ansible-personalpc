@@ -34,7 +34,8 @@ install() {
     # The systemd (base) module already creates root in passwd/shadow, so
     # force the shadow password field blank (dropbear's -B only lets a blank
     # password in, it doesn't create one). The forced command (-c) means the
-    # login shell is never reached, so its value doesn't matter.
+    # login shell is never run, but dropbear still refuses users whose shell
+    # isn't in /etc/shells - see below.
     if [ -f "$initdir/etc/shadow" ] && grep -q '^root:' "$initdir/etc/shadow"; then
         sed -i 's/^root:[^:]*:/root::/' "$initdir/etc/shadow"
     else
@@ -43,6 +44,16 @@ install() {
     grep -q '^root:' "$initdir/etc/passwd" 2>/dev/null \
         || echo 'root:x:0:0:root:/root:/bin/sh' >> "$initdir/etc/passwd"
 
+    # dropbear rejects a login whose shell isn't listed in /etc/shells, and
+    # without the file glibc only allows /bin/sh. The initramfs has none and
+    # root's shell is the host's (e.g. /bin/bash), so list root's shell.
+    local shell
+    shell=$(awk -F: '$1 == "root" { print $7 }' "$initdir/etc/passwd")
+    for s in /bin/sh ${shell:+"$shell"}; do
+        grep -qxF "$s" "$initdir/etc/shells" 2>/dev/null \
+            || echo "$s" >> "$initdir/etc/shells"
+    done
+
     inst_simple "$moddir/dropbear-unlock.sh" /bin/dropbear-unlock
 
     # The service reads the port from this at runtime (EnvironmentFile).
@@ -50,5 +61,6 @@ install() {
 
     inst_simple "$moddir/dropbear-unlock.service" \
         "$systemdsystemunitdir/dropbear-unlock.service"
+    chmod 0644 "$initdir$systemdsystemunitdir/dropbear-unlock.service"
     systemctl -q --root "$initdir" add-wants initrd.target dropbear-unlock.service
 }
