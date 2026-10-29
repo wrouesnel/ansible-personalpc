@@ -41,6 +41,10 @@ clang_versions:
   noble: 18
   resolute: 21
 
+# Extra ZFS pools whose datasets systemd mounts from generated units (zfs.yml).
+# The pools holding / and /boot are always included.
+zfs_mount_cache_pools: []
+
 # Node.js versions nvm.yml installs, in nvm syntax ("lts/*", "node", "22",
 # "v20.11.0"...), and the one new shells use by default.
 nvm_node_versions:

@@ -51,6 +51,23 @@
       - gnupg-pkcs11-scd
       state: latest
 
+  # tpm-tools brings in trousers, whose tcsd daemon only speaks TPM 1.2 and
+  # fails at every boot on a TPM 2.0 (or TPM-less) machine. The package stays
+  # (swtpm-tools needs it); its daemon is masked unless the TPM is 1.2.
+  - name: Check the TPM version
+    slurp:
+      src: /sys/class/tpm/tpm0/tpm_version_major
+    register: tpm_version
+    failed_when: false
+
+  - name: Mask tcsd without a TPM 1.2
+    systemd:
+      name: tcsd.service
+      enabled: false
+      masked: true
+      state: stopped
+    when: (tpm_version.content | default('') | b64decode | trim) != '1'
+
 # Boot packages
 # - hosts: localhost
 #   connection: local

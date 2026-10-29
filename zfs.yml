@@ -1,0 +1,71 @@
+# ZFS mount ordering: have systemd mount ZFS datasets from generated units
+# instead of late from zfs-mount.service.
+#
+# zfs-mount-generator builds a .mount unit per dataset at boot from
+# /etc/zfs/zfs-list.cache/<pool>, which zed's zfs-list-cacher zedlet keeps up
+# to date - but only for cache files that already exist. Without them, datasets
+# like /boot and /var/log mount after things that need them (bpool's /boot over
+# an already-mounted /boot/efi, /var/log after journald has started writing).
+#
+# Only the pools holding / and /boot are cached by default: a generated unit
+# for a data pool that fails to import would hold up local-fs.target. Add more
+# with zfs_mount_cache_pools in local.yml. Skipped on machines without ZFS.
+- hosts: localhost
+  connection: local
+  become: true
+  tasks:
+  - name: Check for ZFS
+    stat:
+      path: /usr/sbin/zpool
+    register: zpool_bin
+
+  - name: Configure the ZFS mount generator cache
+    when: zpool_bin.stat.exists
+    block:
+    - name: Find the pools holding / and /boot
+      shell: |
+        set -o pipefail
+        zfs list -H -t filesystem -o name,mountpoint \
+          | awk '$2 == "/" || $2 == "/boot" { split($1, p, "/"); print p[1] }' \
+          | sort -u
+      args:
+        executable: /bin/bash
+      register: zfs_system_pools
+      changed_when: false
+      check_mode: false
+
+    - name: Ensure the zfs-list cache directory exists
+      file:
+        path: /etc/zfs/zfs-list.cache
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Seeded once with the same listing the zedlet writes; from then on zed
+    # keeps it current, so an existing file is left alone.
+    - name: Seed the zfs-list cache for each pool
+      shell: |
+        set -o pipefail
+        zfs list -H -t filesystem -o "$PROPS" -r {{ item | quote }} | sort > {{ cache | quote }}
+      args:
+        executable: /bin/bash
+        creates: "{{ cache }}"
+      environment:
+        PROPS: >-
+          name,mountpoint,canmount,atime,relatime,devices,exec,readonly,setuid,nbmand,encroot,keylocation,org.openzfs.systemd:requires,org.openzfs.systemd:requires-mounts-for,org.openzfs.systemd:before,org.openzfs.systemd:after,org.openzfs.systemd:wanted-by,org.openzfs.systemd:required-by,org.openzfs.systemd:nofail,org.openzfs.systemd:ignore
+      vars:
+        cache: /etc/zfs/zfs-list.cache/{{ item }}
+      loop: "{{ (zfs_system_pools.stdout_lines + zfs_mount_cache_pools) | unique }}"
+
+    - name: Enable the zfs-list-cacher zedlet
+      file:
+        src: /usr/lib/zfs-linux/zed.d/history_event-zfs-list-cacher.sh
+        dest: /etc/zfs/zed.d/history_event-zfs-list-cacher.sh
+        state: link
+
+    - name: Enable zed
+      systemd:
+        name: zfs-zed.service
+        enabled: true
+        state: started

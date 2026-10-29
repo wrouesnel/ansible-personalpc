@@ -85,3 +85,9 @@ network:
 #- lts/*
 #- node
 #nvm_default_node: lts/*
+
+# Extra ZFS pools to mount from systemd's generated units (zfs.yml), beyond
+# the ones holding / and /boot. A pool listed here that fails to import holds
+# up boot, so only add pools that are always present.
+#zfs_mount_cache_pools:
+#- tank
