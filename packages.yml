@@ -68,6 +68,57 @@
       state: stopped
     when: (tpm_version.content | default('') | b64decode | trim) != '1'
 
+  # cloud-init has no job on these machines, and when it runs before /var/lib
+  # is mounted it treats the box as a new instance (regenerating the SSH host
+  # keys). Purging it also removes the ubuntu-server-minimal metapackage, so
+  # first mark what that and cloud-init held in place as manually installed -
+  # otherwise apt autoremove would later take e.g. netplan.io, which configures
+  # the network. Config cloud-init wrote outside its package (such as
+  # sshd_config.d/50-cloud-init.conf) isn't dpkg-owned and is left alone.
+  - name: Check for cloud-init
+    command: dpkg-query -W -f=${Status} cloud-init
+    register: cloud_init_pkg
+    changed_when: false
+    failed_when: false
+
+  - name: Remove cloud-init
+    when: "'installed' in cloud_init_pkg.stdout"
+    block:
+    - name: Keep cloud-init's dependents installed without it
+      shell: |
+        set -o pipefail
+        {
+          apt-cache depends --installed ubuntu-server-minimal 2>/dev/null \
+            | awk '$1 ~ /Depends|Recommends/ && $2 !~ /^</ { print $2 }'
+          echo netplan.io
+          echo software-properties-common
+        } | grep -vx 'cloud-init.*' | sort -u \
+          | xargs -r dpkg-query -W -f='${Package} ${Status}\n' 2>/dev/null \
+          | awk '/ installed$/ { print $1 }' \
+          | xargs -r apt-mark manual
+      args:
+        executable: /bin/bash
+      register: cloud_init_keep
+      changed_when: >-
+        cloud_init_keep.stdout_lines | reject('search', 'already')
+        | select('search', 'set to manually installed') | list | length > 0
+
+    - name: Purge cloud-init
+      apt:
+        name:
+        - cloud-init
+        - cloud-init-base
+        state: absent
+        purge: true
+
+  - name: Remove cloud-init's leftover state
+    file:
+      path: "{{ item }}"
+      state: absent
+    loop:
+    - /etc/cloud
+    - /var/lib/cloud
+
 # Boot packages
 # - hosts: localhost
 #   connection: local
