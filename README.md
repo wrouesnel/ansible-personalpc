@@ -47,6 +47,7 @@ The desktop environment is chosen by the `desktop_environment` variable
 
 Set `claude_box: true` to run a Claude Code coordinator at boot, in a byobu-tmux
 session named `<hostname>-agent-coordinator`, for the user running the playbook.
+Its working directory is `~/claude`, so its files stay out of that user's home.
 It runs with `--permission-mode bypassPermissions`, and that user gets
 passwordless sudo for good, so only enable this on a machine meant to be run by
 agents.

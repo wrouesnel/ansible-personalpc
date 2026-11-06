@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Start the coordinator: Claude Code with Remote Control and permission prompts
 # bypassed, which is what makes this an agent host, in a detached byobu-tmux
-# session named <hostname>-agent-coordinator. Safe to run repeatedly: does nothing
-# if the session already exists.
+# session named <hostname>-agent-coordinator, working in ~/claude so its files stay
+# out of the user's home. Safe to run repeatedly: does nothing if the session
+# already exists.
 #
 # With --watch, stay in the foreground until the session disappears, then exit
 # non-zero so systemd restarts it.
@@ -18,7 +19,7 @@ if ! byobu-tmux has-session -t "=$N" 2>/dev/null; then
         getent hosts api.anthropic.com >/dev/null && break
         sleep 2
     done
-    byobu-tmux new-session -d -s "$N" -c "$HOME" \
+    byobu-tmux new-session -d -s "$N" -c "$HOME/claude" \
         "claude --remote-control '$N' -n '$N' --permission-mode bypassPermissions"
     echo "started byobu-tmux session '$N'"
 fi

@@ -42,6 +42,12 @@
       dest: /etc/profile.d/claude-box-login.sh
       mode: "0644"
 
+  - name: Create the coordinator's working directory
+    file:
+      path: "{{ home_dir }}/claude"
+      state: directory
+      mode: "0775"
+
   - name: Install the coordinator scripts
     copy:
       src: "files/claude-box/{{ item }}"
