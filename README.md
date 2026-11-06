@@ -43,6 +43,16 @@ The desktop environment is chosen by the `desktop_environment` variable
 (default `cinnamon`, also `mate`) - set it in `local.yml` or with
 `-e desktop_environment=mate`.
 
+## Agent hosts
+
+Set `claude_box: true` to run a Claude Code coordinator at boot, in a byobu-tmux
+session named `<hostname>-agent-coordinator`, for the user running the playbook.
+It runs with `--permission-mode bypassPermissions`, so only enable this on a
+machine meant to be run by agents.
+That user then runs `claude-box-login` once to sign in. The session starts by
+itself after that. To stop it for good, disable both `claude-coordinator.service`
+and `claude-coordinator.path` with `systemctl --user`.
+
 ## Commit hooks
 
 Run `./autogen.sh` to install the git hooks. The pre-commit hook scans staged

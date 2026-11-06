@@ -35,6 +35,10 @@ clevis_ssh_port: 22
 # and nameserver=<dns> in local.yml.
 clevis_initramfs_network: ip=dhcp
 
+# An agent host (claude-box.yml): a Claude coordinator session at boot, once the
+# user has signed in with claude-box-login. Off by default.
+claude_box: false
+
 # LLVM/Clang version clang.yml installs from apt.llvm.org, per Ubuntu release.
 # apt.llvm.org only publishes some versions for each release.
 clang_versions:

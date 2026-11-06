@@ -94,6 +94,8 @@
 - import_playbook: helm.yml
 - import_playbook: github-cli.yml
 - import_playbook: claude-code.yml
+- import_playbook: claude-box.yml
+  when: claude_box | default(False) | bool
 - import_playbook: personal-ppas.yml
 - import_playbook: minikube.yml
 - import_playbook: minio.yml

@@ -1,0 +1,27 @@
+[Unit]
+Description=Claude coordinator session (byobu-tmux)
+After=default.target network-online.target
+# Nobody has signed in yet: skip quietly rather than fail and retry.
+# claude-coordinator.path starts this once they do.
+ConditionPathExists=%h/.claude/.credentials.json
+# Never give up, but see the backoff below.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+# Starts the session if needed, then watches it and exits non-zero when it goes.
+ExecStart=%h/bin/claude-coordinator --watch
+# On a deliberate stop, close only this session. ExecStop also runs when the
+# watcher exits by itself; MAINPID is empty then, so leave the session alone.
+ExecStop=/bin/sh -c '[ -n "$MAINPID" ] || exit 0; byobu-tmux kill-session -t "=$(hostname)-agent-coordinator" 2>/dev/null || true'
+# Leave the tmux server alone when stopping or restarting.
+KillMode=process
+Restart=on-failure
+# A session that keeps dying, say on an expired login, backs off from 30s to
+# an hour instead of hammering the API.
+RestartSec=30
+RestartSteps=6
+RestartMaxDelaySec=1h
+
+[Install]
+WantedBy=default.target

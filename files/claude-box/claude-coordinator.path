@@ -1,0 +1,10 @@
+[Unit]
+Description=Start the Claude coordinator once signed in
+
+[Path]
+# Changed, not Exists: with PathExists a deliberate stop would start it again.
+PathChanged=%h/.claude/.credentials.json
+Unit=claude-coordinator.service
+
+[Install]
+WantedBy=default.target

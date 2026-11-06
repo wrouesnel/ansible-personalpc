@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# First-time setup for this machine's user: sign in to the services the agent
+# needs. Each step is skipped if it's already done, so it's safe to run again.
+set -uo pipefail
+
+export PATH="$HOME/.local/bin:$HOME/bin:$PATH"
+
+ask() {
+    local reply
+    read -r -p "$1 [Y/n] " reply
+    [ -z "$reply" ] || [ "${reply,,}" = y ]
+}
+
+echo "== Claude"
+if claude auth status 2>/dev/null | grep -q '"loggedIn": true'; then
+    echo "already signed in"
+elif claude auth login; then
+    echo "The coordinator session is starting: byobu-tmux attach -t $(hostname)-agent-coordinator"
+else
+    echo "Claude sign-in didn't finish. Run claude-box-login again to retry." >&2
+fi
+
+echo
+echo "== Git identity"
+if [ -n "$(git config --global user.email)" ]; then
+    echo "already set: $(git config --global user.name) <$(git config --global user.email)>"
+elif ask "Set your name and email for git commits?"; then
+    read -r -p "Name: " name
+    read -r -p "Email: " email
+    git config --global user.name "$name"
+    git config --global user.email "$email"
+fi
+
+echo
+echo "== GitHub"
+if gh auth status >/dev/null 2>&1; then
+    echo "already signed in"
+elif ask "Sign in to GitHub?"; then
+    gh auth login && gh auth setup-git
+fi

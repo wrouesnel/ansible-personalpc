@@ -1,0 +1,77 @@
+---
+# An agent host (opt-in: claude_box in local.yml): the coordinator, Claude Code
+# with Remote Control and bypassPermissions in a byobu-tmux session, started at
+# boot for whoever runs this playbook, without anyone logging in. Only enable it
+# on a machine meant to be run by agents.
+#
+# Claude needs an interactive sign-in first, so the service stays skipped until
+# ~/.claude/.credentials.json exists. claude-box-login walks a new user through
+# that, and claude-coordinator.path then starts the session.
+- hosts: localhost
+  connection: local
+  tasks:
+  - name: Install the session tools
+    become: true
+    package:
+      name:
+      - byobu
+      state: present
+
+  # Lingering is what starts this user's manager at boot.
+  - name: Keep the user manager running without a login
+    become: true
+    command: loginctl enable-linger {{ ansible_user_id }}
+    args:
+      creates: /var/lib/systemd/linger/{{ ansible_user_id }}
+
+  - name: Point new users at claude-box-login
+    become: true
+    copy:
+      src: files/claude-box/claude-box-login.profile.sh
+      dest: /etc/profile.d/claude-box-login.sh
+      mode: "0644"
+
+  - name: Install the coordinator scripts
+    copy:
+      src: "files/claude-box/{{ item }}"
+      dest: "{{ user_dirs.bin }}/{{ item }}"
+      mode: "0755"
+    loop:
+    - claude-coordinator
+    - claude-box-login
+
+  - name: Ensure the user unit directory exists
+    file:
+      path: "{{ home_dir }}/.config/systemd/user"
+      state: directory
+      mode: "0755"
+
+  - name: Install the coordinator units
+    copy:
+      src: "files/claude-box/{{ item }}"
+      dest: "{{ home_dir }}/.config/systemd/user/{{ item }}"
+      mode: "0644"
+    loop:
+    - claude-coordinator.service
+    - claude-coordinator.path
+
+  - name: Enable the coordinator units
+    systemd:
+      name: "{{ item }}"
+      scope: user
+      enabled: true
+      daemon_reload: true
+    environment:
+      XDG_RUNTIME_DIR: /run/user/{{ ansible_user_uid }}
+    loop:
+    - claude-coordinator.service
+    - claude-coordinator.path
+
+  # The path unit only sees changes from here on. The service itself covers boot.
+  - name: Start watching for the sign-in
+    systemd:
+      name: claude-coordinator.path
+      scope: user
+      state: started
+    environment:
+      XDG_RUNTIME_DIR: /run/user/{{ ansible_user_uid }}

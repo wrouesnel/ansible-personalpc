@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Start the coordinator: Claude Code with Remote Control and permission prompts
+# bypassed, which is what makes this an agent host, in a detached byobu-tmux
+# session named <hostname>-agent-coordinator. Safe to run repeatedly: does nothing
+# if the session already exists.
+#
+# With --watch, stay in the foreground until the session disappears, then exit
+# non-zero so systemd restarts it.
+set -euo pipefail
+
+export PATH="$HOME/.local/bin:$HOME/bin:$PATH"
+N="$(hostname)-agent-coordinator"
+
+if ! byobu-tmux has-session -t "=$N" 2>/dev/null; then
+    # At boot (with linger) the user manager can't order after the system's
+    # network-online.target, so wait up to 2 minutes for DNS before starting.
+    for _ in $(seq 60); do
+        getent hosts api.anthropic.com >/dev/null && break
+        sleep 2
+    done
+    byobu-tmux new-session -d -s "$N" -c "$HOME" \
+        "claude --remote-control '$N' -n '$N' --permission-mode bypassPermissions"
+    echo "started byobu-tmux session '$N'"
+fi
+
+[ "${1:-}" = --watch ] || exit 0
+
+# systemctl stop sends SIGTERM: a clean exit, so it isn't restarted.
+trap 'exit 0' TERM INT
+
+while byobu-tmux has-session -t "=$N" 2>/dev/null; do
+    sleep 15 &
+    wait $!
+done
+
+echo "byobu-tmux session '$N' is gone" >&2
+exit 1
