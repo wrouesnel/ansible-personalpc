@@ -4,6 +4,8 @@
   connection: local
   become: true
   tasks:
+  # Lets the user pass USB devices to session VMs (qemu:///session opens
+  # /dev/bus/usb/* as the user), which logind's uaccess doesn't cover.
   - name: Set plugdev users to be able to write USB
     copy:
       content: |
@@ -12,3 +14,22 @@
       owner: root
       group: root
       mode: "0644"
+    notify: apply udev rules
+
+  - name: Ensure the plugdev group exists
+    group:
+      name: plugdev
+      system: true
+
+  # Takes effect at the user's next login.
+  - name: Add the user to the plugdev group
+    user:
+      name: "{{ lookup('env', 'USER') }}"
+      groups:
+      - plugdev
+      append: true
+
+  handlers:
+  # Applies the rule to devices that are already plugged in.
+  - name: apply udev rules
+    shell: udevadm control --reload && udevadm trigger --subsystem-match=usb --action=change
