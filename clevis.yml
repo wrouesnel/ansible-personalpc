@@ -21,7 +21,8 @@
 # rebooting. dracut overwrites the initramfs in place (and a machine with one
 # kernel has no older boot entry), so before the first rebuild the current one
 # is copied to /boot/initrd.img-<kernel>.pre-clevis. To recover, edit the GRUB
-# entry at boot to load that file instead, boot with the console passphrase,
+# entry at boot to load that file instead (and drop the rd.neednet/ip= args
+# this adds to the kernel command line), boot with the console passphrase,
 # fix the config and re-run.
 - hosts: localhost
   connection: local
@@ -189,9 +190,31 @@
         # systemd-resolved gives the initramfs a resolver (stub resolv.conf fed by
         # networkd's DNS=), without which tang server hostnames don't resolve.
         add_dracutmodules+=" network systemd-resolved {{ 'dropbear-unlock ' if clevis_ssh_unlock else '' }}"
-        kernel_cmdline+=" rd.neednet=1 {{ clevis_initramfs_network }} "
         {% endif %}
     notify: rebuild initramfs
+
+  # The initramfs network settings go on the real kernel command line, not
+  # dracut's kernel_cmdline: that one only lands in the initramfs's
+  # /etc/cmdline.d, which systemd-network-generator doesn't read, so the
+  # network falls back to DHCP and never comes up without a DHCP server.
+  - name: Put the initramfs network on the kernel command line
+    copy:
+      dest: /etc/default/grub.d/90-clevis-unlock.cfg
+      owner: root
+      group: root
+      mode: "0644"
+      content: |
+        # ANSIBLE MANAGED (clevis.yml)
+        GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX rd.neednet=1 {{ clevis_initramfs_network }}"
+    when: clevis_tang_servers or clevis_ssh_unlock
+    notify: update grub
+
+  - name: Remove the initramfs network from the kernel command line
+    file:
+      path: /etc/default/grub.d/90-clevis-unlock.cfg
+      state: absent
+    when: not (clevis_tang_servers or clevis_ssh_unlock)
+    notify: update grub
 
   handlers:
   # dracut --force rebuilds the running kernel's initramfs in place, with no
@@ -209,3 +232,6 @@
   - name: rebuild the initramfs
     command: dracut --force
     listen: rebuild initramfs
+
+  - name: update grub
+    command: update-grub
