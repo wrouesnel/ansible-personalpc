@@ -17,6 +17,17 @@
       - byobu
       state: present
 
+  # Permanent, not provisioning access: agents run this machine unattended.
+  - name: Let the user sudo without a password
+    become: true
+    copy:
+      content: "{{ ansible_user_id }} ALL=(ALL:ALL) NOPASSWD: ALL\n"
+      dest: /etc/sudoers.d/90-claude-box
+      owner: root
+      group: root
+      mode: "0440"
+      validate: visudo -cf %s
+
   # Lingering is what starts this user's manager at boot.
   - name: Keep the user manager running without a login
     become: true
