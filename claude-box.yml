@@ -7,6 +7,8 @@
 # Claude needs an interactive sign-in first, so the service stays skipped until
 # ~/.claude/.credentials.json exists. claude-box-login walks a new user through
 # that, and claude-coordinator.path then starts the session.
+# Bypass mode still asks to be accepted once, on the first attach. The directory
+# trust prompt doesn't appear: the playbook has already answered it.
 - hosts: localhost
   connection: local
   tasks:
@@ -47,6 +49,13 @@
       path: "{{ home_dir }}/claude"
       state: directory
       mode: "0775"
+
+  - name: Trust the coordinator's working directory
+    script:
+      cmd: files/claude-box/trust-claude-dir.py {{ (home_dir ~ '/claude') | quote }}
+      executable: python3
+    register: trust_dir
+    changed_when: "'changed' in trust_dir.stdout"
 
   - name: Install the coordinator scripts
     copy:
