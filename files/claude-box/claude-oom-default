@@ -1,0 +1,8 @@
+#!/bin/sh
+# CLAUDE_CODE_SHELL_PREFIX for the coordinator: run each tool command with the
+# normal OOM score instead of the coordinator's protected one (see
+# claude-coordinator-oom). Raising your own score needs no privileges.
+# Claude Code passes the whole command line as one argument.
+echo 0 > /proc/self/oom_score_adj 2>/dev/null
+if [ $# -eq 1 ]; then exec /bin/bash -c "$1"; fi
+exec "$@"

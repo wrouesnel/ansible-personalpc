@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Keep the coordinator session alive when the machine runs out of memory.
+# claude-coordinator runs this at start and every 15 seconds, so a restarted
+# coordinator is protected again. claude-box.yml installs the memory reservations
+# on the user's slice and turns this on with the marker below.
+#
+# - The coordinator's claude process gets oom_score_adj -900, so the OOM killer
+#   picks it last. Children inherit the score, so the coordinator starts with
+#   CLAUDE_CODE_SHELL_PREFIX=claude-oom-default, which resets each tool command
+#   to 0: a build run from it isn't protected too.
+# - Its tmux pane's cgroup gets MemoryMin, so it isn't paged out under pressure.
+# - The tmux server gets no score: every session it starts would inherit it.
+set -euo pipefail
+
+N="$(hostname)-agent-coordinator"
+MARKER="${XDG_CONFIG_HOME:-$HOME/.config}/claude-manager/oom-protect-coordinator"
+SCORE=-900
+SCOPE_MIN=1G
+
+[ -e "$MARKER" ] || exit 0
+
+# Its tmux pane, or a child of the pane if it was started through a wrapper.
+pane=$(byobu-tmux display-message -p -t "=$N:" '#{pane_pid}' 2>/dev/null) || exit 0
+pid=$pane
+if [ "$(cat "/proc/$pid/comm" 2>/dev/null)" != claude ]; then
+    pid=$(pgrep -x claude -P "$pane" | head -1) || true
+    [ -z "$pid" ] && pid=$(pgrep -x claude -s "$(ps -o sid= -p "$pane" | tr -d ' ')" | head -1) || true
+fi
+[ -n "$pid" ] && [ -r "/proc/$pid/oom_score_adj" ] || exit 0
+
+if [ "$(cat "/proc/$pid/oom_score_adj")" != "$SCORE" ]; then
+    sudo -n choom -p "$pid" -n "$SCORE" >/dev/null
+fi
+
+scope=$(sed -n 's|^0::.*/||p' "/proc/$pid/cgroup")
+case "$scope" in
+    *.scope)
+        if [ "$(systemctl --user show -p MemoryMin --value "$scope")" != "$(numfmt --from=iec "$SCOPE_MIN")" ]; then
+            systemctl --user set-property --runtime "$scope" MemoryMin="$SCOPE_MIN"
+        fi
+        ;;
+esac

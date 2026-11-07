@@ -4,6 +4,11 @@
 # boot for whoever runs this playbook, without anyone logging in. Only enable it
 # on a machine meant to be run by agents.
 #
+# It resumes its last conversation at boot and brings back the sessions that were
+# running, from the snapshot it keeps while it watches. The state and marker files
+# use the name claude-manager, as claude-box's own coordinator does, so a machine
+# can move onto this without losing them.
+#
 # Claude needs an interactive sign-in first, so the service stays skipped until
 # ~/.claude/.credentials.json exists. claude-box-login walks a new user through
 # that, and claude-coordinator.path then starts the session.
@@ -55,7 +60,59 @@
       mode: "0755"
     loop:
     - claude-coordinator
+    - claude-coordinator-oom
+    - claude-oom-default
+    - claude-session-state
     - claude-box-login
+
+  - name: Ensure the marker directory exists
+    file:
+      path: "{{ home_dir }}/.config/claude-manager"
+      state: directory
+      mode: "0755"
+
+  - name: Turn on session restore and the coordinator's OOM protection
+    copy:
+      content: ""
+      dest: "{{ home_dir }}/.config/claude-manager/{{ item }}"
+      force: false
+      mode: "0644"
+    loop:
+    - restore-sessions
+    - oom-protect-coordinator
+
+  # MemoryMin only counts if every parent cgroup has a reservation too.
+  - name: Ensure the parent cgroups' drop-in directories exist
+    become: true
+    file:
+      path: "/etc/systemd/system/{{ item }}.d"
+      state: directory
+      mode: "0755"
+    loop:
+    - "user-{{ ansible_user_uid }}.slice"
+    - "user@{{ ansible_user_uid }}.service"
+
+  - name: Reserve memory for the coordinator's parent cgroups
+    become: true
+    copy:
+      content: |
+        # claude-box.yml: parent reservation for the coordinator's MemoryMin.
+        [{{ item.section }}]
+        MemoryMin={{ item.min }}
+      dest: "/etc/systemd/system/{{ item.unit }}.d/50-oom-hardening.conf"
+      mode: "0644"
+    loop:
+    - { unit: "user-{{ ansible_user_uid }}.slice", section: Slice, min: 1536M }
+    - { unit: "user@{{ ansible_user_uid }}.service", section: Service, min: 1G }
+    loop_control:
+      label: "{{ item.unit }}"
+    register: oom_dropins
+
+  - name: Load the reservations
+    become: true
+    systemd:
+      daemon_reload: true
+    when: oom_dropins.changed
 
   - name: Ensure the user unit directory exists
     file:

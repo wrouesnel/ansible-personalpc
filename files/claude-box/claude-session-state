@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Remember which Claude sessions are running, and resume them after a reboot.
+
+  claude-session-state snapshot           record the running sessions
+  claude-session-state restore [--dry-run]  resume recorded sessions that aren't running
+  claude-session-state coordinator-id     print the coordinator's last session ID, if any
+
+Claude Code keeps one ~/.claude/sessions/<pid>.json per running process, with
+its session ID, name, directory and tmux target, and removes it when the
+process exits. claude-coordinator --watch takes a snapshot every 15 seconds, so
+a session that was ended deliberately drops out of the snapshot, and one that
+was still running when the machine went down stays in it. Snapshots are
+skipped while the system is shutting down, so the sessions being killed at
+shutdown aren't dropped.
+
+The snapshot is machine-local: $XDG_STATE_HOME/claude-manager/active-sessions.json.
+Restoring only happens where ~/.config/claude-manager/restore-sessions exists.
+"""
+import glob
+import json
+import os
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")),
+                         "claude-manager")
+SNAPSHOT = os.path.join(STATE_DIR, "active-sessions.json")
+ENABLED = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")),
+                       "claude-manager", "restore-sessions")
+COORDINATOR = subprocess.run(["hostname"], capture_output=True, text=True).stdout.strip() \
+    + "-agent-coordinator"
+
+
+def proc_start(pid):
+    """Field 22 of /proc/<pid>/stat (start time in clock ticks), or None if gone."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def alive(entry):
+    # The procStart check stops a reused PID after a reboot from counting.
+    return proc_start(entry["pid"]) == str(entry.get("procStart"))
+
+
+def tmux_session(target):
+    """The pane's current tmux session name. The recorded one goes stale if the
+    tmux session is renamed, so ask tmux by pane ID (the %N part)."""
+    pane = target.rsplit(".", 1)[-1]
+    r = subprocess.run(["byobu-tmux", "display-message", "-p", "-t", pane, "#S"],
+                       capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else target.split(":", 1)[0]
+
+
+def running_sessions():
+    out = []
+    for path in glob.glob(os.path.join(HOME, ".claude/sessions/*.json")):
+        try:
+            with open(path) as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if d.get("kind") != "interactive" or not d.get("tmux") or not alive(d):
+            continue
+        out.append({
+            "name": d.get("name"),
+            "sessionId": d["sessionId"],
+            "cwd": d["cwd"],
+            "tmux": tmux_session(d["tmux"]),
+            "pid": d["pid"],
+            "procStart": d.get("procStart"),
+        })
+    return sorted(out, key=lambda e: e["tmux"])
+
+
+def shutting_down():
+    """True unless both the system and user managers say they're up. During
+    shutdown D-Bus can already be gone, so systemctl prints nothing rather
+    than "stopping": anything but running or degraded counts as going down."""
+    for cmd in (["systemctl", "is-system-running"], ["systemctl", "--user", "is-system-running"]):
+        state = subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
+        if state not in ("running", "degraded"):
+            return True
+    return False
+
+
+def tmux_has(name):
+    return subprocess.run(["byobu-tmux", "has-session", "-t", f"={name}"],
+                          capture_output=True).returncode == 0
+
+
+def tmux_running():
+    return subprocess.run(["byobu-tmux", "list-sessions"], capture_output=True).returncode == 0
+
+
+def snapshot():
+    if shutting_down():
+        return
+    # No tmux server means everything just died (a crash, not a decision):
+    # keep the last snapshot so restore can bring the sessions back.
+    if not tmux_running():
+        return
+    sessions = running_sessions()
+    # Several sessions vanishing at once is more likely a shutdown under way
+    # than a decision: wait and check the managers again before recording it.
+    if len(load()) - len(sessions) > 3:
+        time.sleep(5)
+        if shutting_down() or not tmux_running():
+            return
+        sessions = running_sessions()
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = SNAPSHOT + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"taken": int(time.time()), "sessions": sessions}, f, indent=1)
+    os.replace(tmp, SNAPSHOT)
+
+
+def load():
+    try:
+        with open(SNAPSHOT) as f:
+            return json.load(f)["sessions"]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def transcript_exists(sid):
+    return bool(glob.glob(os.path.join(HOME, ".claude/projects/*", sid + ".jsonl")))
+
+
+def coordinator_id():
+    if not os.path.exists(ENABLED):
+        return
+    for e in load():
+        if e["name"] == COORDINATOR and transcript_exists(e["sessionId"]):
+            print(e["sessionId"])
+            return
+
+
+def restore(dry_run):
+    if not os.path.exists(ENABLED):
+        print(f"session restore is off on this machine ({ENABLED} doesn't exist)")
+        return
+    for e in load():
+        name, tmux, sid, cwd = e["name"], e["tmux"], e["sessionId"], e["cwd"]
+        if name == COORDINATOR:
+            continue  # claude-coordinator resumes it itself
+        if alive(e) or tmux_has(tmux):
+            continue
+        if not name or not os.path.isdir(cwd) or not transcript_exists(sid):
+            print(f"skip {tmux}: missing name, directory or transcript ({cwd}, {sid})")
+            continue
+        cmd = (f"claude --resume '{sid}' --remote-control '{name}' -n '{name}'"
+               " --permission-mode bypassPermissions")
+        print(f"resume {tmux} ({name}) in {cwd}")
+        if dry_run:
+            continue
+        subprocess.run(["byobu-tmux", "new-session", "-d", "-s", tmux, "-c", cwd, cmd], check=False)
+        time.sleep(3)  # stagger the startups
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ["snapshot"]:
+        snapshot()
+    elif args[:1] == ["restore"]:
+        restore("--dry-run" in args)
+    elif args[:1] == ["coordinator-id"]:
+        coordinator_id()
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

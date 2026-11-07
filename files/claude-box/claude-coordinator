@@ -5,8 +5,9 @@
 # out of the user's home. Safe to run repeatedly: does nothing if the session
 # already exists.
 #
-# With --watch, stay in the foreground until the session disappears, then exit
-# non-zero so systemd restarts it.
+# With --watch, record the running sessions every 15 seconds, stay in the
+# foreground until the session disappears, then exit non-zero so systemd restarts
+# it.
 set -euo pipefail
 
 export PATH="$HOME/.local/bin:$HOME/bin:$PATH"
@@ -19,10 +20,18 @@ if ! byobu-tmux has-session -t "=$N" 2>/dev/null; then
         getent hosts api.anthropic.com >/dev/null && break
         sleep 2
     done
+    # Resume the coordinator's last conversation if there's one to resume. Tool
+    # commands run at the normal OOM score, not its protected one.
+    ID="$(claude-session-state coordinator-id || true)"
     byobu-tmux new-session -d -s "$N" -c "$HOME/claude" \
-        "claude --remote-control '$N' -n '$N' --permission-mode bypassPermissions"
-    echo "started byobu-tmux session '$N'"
+        "CLAUDE_CODE_SHELL_PREFIX=$HOME/bin/claude-oom-default claude ${ID:+--resume '$ID' }--remote-control '$N' -n '$N' --permission-mode bypassPermissions"
+    echo "started byobu-tmux session '$N'${ID:+, resuming $ID}"
 fi
+
+claude-coordinator-oom || true
+
+# Bring back the other sessions that were running when the machine went down.
+claude-session-state restore || true
 
 [ "${1:-}" = --watch ] || exit 0
 
@@ -30,6 +39,8 @@ fi
 trap 'exit 0' TERM INT
 
 while byobu-tmux has-session -t "=$N" 2>/dev/null; do
+    claude-session-state snapshot || true
+    claude-coordinator-oom || true
     sleep 15 &
     wait $!
 done
