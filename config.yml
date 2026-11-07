@@ -22,6 +22,12 @@
   connection: local
   become: false
   tasks:
+  # /tmp is ephemeral disk, not RAM. Applies from the next boot.
+  - name: Keep /tmp off tmpfs
+    systemd:
+      name: tmp.mount
+      masked: true
+
   - name: Ensure user directories exist
     file:
       path: "{{ item.value }}"
