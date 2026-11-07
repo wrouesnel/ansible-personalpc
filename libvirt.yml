@@ -14,7 +14,11 @@
       #- qemu-system-modules-spice
       #- qemu-system-modules-opengl
       - qemu-block-extra
+      # -system runs libvirtd and creates the libvirt group the user is added
+      # to below; the qemu driver backs the VMs and virsh net-* calls.
       - libvirt-daemon
+      - libvirt-daemon-system
+      - libvirt-daemon-driver-qemu
       - libvirt-clients
       - virt-manager
       - virt-viewer
