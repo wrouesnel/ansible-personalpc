@@ -120,3 +120,7 @@ dconf_exclude:
 
 network:
   vm_network: 192.168.122.1/24
+
+# Seconds to show the GRUB menu for (boot.yml). Unset leaves the menu to
+# /etc/default/grub (Ubuntu hides it).
+grub_menu_timeout: ~

@@ -43,6 +43,7 @@
 - import_playbook: apt.yml
 - import_playbook: udev.yml
 - import_playbook: zfs.yml
+- import_playbook: boot.yml
 
 - import_playbook: packages.yml
 - import_playbook: desktop-cinnamon.yml

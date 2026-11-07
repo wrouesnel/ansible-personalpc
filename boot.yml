@@ -1,0 +1,31 @@
+---
+# Bootloader settings.
+- hosts: localhost
+  connection: local
+  become: true
+  tasks:
+  # A visible menu, so a console user can pick another entry or edit one
+  # (e.g. clevis.yml's recovery). Set grub_menu_timeout in local.yml.
+  - name: Show the GRUB menu
+    copy:
+      dest: /etc/default/grub.d/40-menu.cfg
+      owner: root
+      group: root
+      mode: "0644"
+      content: |
+        # ANSIBLE MANAGED (boot.yml)
+        GRUB_TIMEOUT_STYLE=menu
+        GRUB_TIMEOUT={{ grub_menu_timeout }}
+    when: grub_menu_timeout is not none
+    notify: update grub
+
+  - name: Leave the GRUB menu to /etc/default/grub
+    file:
+      path: /etc/default/grub.d/40-menu.cfg
+      state: absent
+    when: grub_menu_timeout is none
+    notify: update grub
+
+  handlers:
+  - name: update grub
+    command: update-grub
