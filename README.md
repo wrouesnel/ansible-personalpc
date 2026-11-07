@@ -48,12 +48,17 @@ The desktop environment is chosen by the `desktop_environment` variable
 Set `claude_box: true` to run a Claude Code coordinator at boot, in a byobu-tmux
 session named `<hostname>-agent-coordinator`, for the user running the playbook.
 Its working directory is `~/claude`, so its files stay out of that user's home.
+It resumes its last conversation at boot and brings back the other sessions that
+were running, and the OOM killer picks it last.
 It runs with `--permission-mode bypassPermissions`, and that user gets
 passwordless sudo for good, so only enable this on a machine meant to be run by
 agents.
 That user then runs `claude-box-login` once to sign in. The session starts by
 itself after that. To stop it for good, disable both `claude-coordinator.service`
 and `claude-coordinator.path` with `systemctl --user`.
+
+`passwordless_sudo: true` gives that user passwordless sudo on its own, for a
+machine agents run without the coordinator.
 
 ## Commit hooks
 

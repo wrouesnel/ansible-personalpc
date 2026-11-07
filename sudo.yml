@@ -1,0 +1,25 @@
+---
+# Passwordless sudo for the user running the playbook (opt-in: passwordless_sudo
+# in local.yml; always on for claude_box machines, which import this).
+# Permanent, not provisioning access: for machines that agents run unattended.
+- hosts: localhost
+  connection: local
+  tasks:
+  # The file keeps the name claude-box.yml first gave it.
+  - name: Let the user sudo without a password
+    become: true
+    copy:
+      content: "{{ ansible_user_id }} ALL=(ALL:ALL) NOPASSWD: ALL\n"
+      dest: /etc/sudoers.d/90-claude-box
+      owner: root
+      group: root
+      mode: "0440"
+      validate: visudo -cf %s
+
+  # An unattended Ubuntu install leaves its own rule, which nothing else
+  # manages. The one above replaces it.
+  - name: Remove the installer's sudo rule
+    become: true
+    file:
+      path: /etc/sudoers.d/90-autoinstall-nopasswd
+      state: absent
