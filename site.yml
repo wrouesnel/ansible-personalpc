@@ -41,6 +41,8 @@
 - import_playbook: sudo.yml
   when: passwordless_sudo | bool
 - import_playbook: apt.yml
+- import_playbook: personal-apt.yml
+  when: "'personal_apt' in machine_features"
 - import_playbook: udev.yml
 - import_playbook: zfs.yml
 - import_playbook: boot.yml

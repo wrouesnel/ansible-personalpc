@@ -1,0 +1,54 @@
+---
+# A personal apt repository on the local network (the personal_apt feature):
+# one laid out like ansible-home's, at https://apt.<network.domain>, with a
+# dists/<codename> per release and its signing key at /key.asc. The repo's
+# address comes from network.domain in local.yml, or personal_apt_url.
+#
+# It's looked for rather than assumed: if it can't be reached or doesn't
+# publish this release, it's skipped, so apt update doesn't fail on a source
+# that isn't there. An existing source is left in place, so a laptop off the
+# network keeps it.
+- hosts: localhost
+  connection: local
+  become: true
+  vars:
+    personal_apt_base: >-
+      {{ personal_apt_url | default('https://apt.' ~ network.domain
+         if network.domain is defined else '') }}
+    personal_apt_release: "{{ ansible_distribution_release }}"
+  tasks:
+  - name: Look for the personal apt repo
+    uri:
+      url: "{{ personal_apt_base }}/dists/{{ personal_apt_release }}/InRelease"
+      method: HEAD
+      timeout: 10
+    register: personal_apt_probe
+    failed_when: false
+    check_mode: false
+    when: personal_apt_base | length > 0
+
+  - name: Skip the personal apt repo
+    debug:
+      msg: >-
+        {{ 'Set network.domain or personal_apt_url to find the repo'
+           if personal_apt_base | length == 0 else
+           personal_apt_base ~ ' has no ' ~ personal_apt_release
+           ~ ' distribution or is unreachable (' ~ personal_apt_probe.msg
+           | default(personal_apt_probe.status) ~ ') - skipping' }}
+    when: personal_apt_probe.status | default(0) != 200
+
+  - name: Add the personal apt repo
+    when: personal_apt_probe.status | default(0) == 200
+    block:
+    - name: Download the personal apt repo signing key
+      get_url:
+        url: "{{ personal_apt_base }}/key.asc"
+        dest: "{{ apt_keyring_dir }}/personal-apt.asc"
+        mode: "0644"
+
+    - name: Add the personal apt repo
+      apt_repository:
+        filename: personal-apt
+        repo: >-
+          deb [signed-by={{ apt_keyring_dir }}/personal-apt.asc]
+          {{ personal_apt_base }} {{ personal_apt_release }} main

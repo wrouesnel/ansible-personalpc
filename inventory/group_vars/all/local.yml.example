@@ -38,10 +38,15 @@ network:
   # - apt trusts the proxy CA at /etc/ssl/mitmproxies/<domain>/ca-certificates.crt
   # - podman uses registry-mirror.<domain> as a mirror for each registry
   #   (unless registry_mirrors below sets mirrors for it)
+  # - the personal_apt feature looks for an apt repo at https://apt.<domain>
+  #   (dists/<codename>, key at /key.asc) and adds it if found
   #domain: home.example.com
 
   # The libvirt default network. Defaults to 192.168.122.1/24 (defaults.yml).
   #vm_network: 192.168.122.1/24
+
+# The personal apt repo's URL, if it isn't at https://apt.<network.domain>.
+#personal_apt_url: https://apt.home.example.com
 
 # Explicit podman registry mirrors, per registry.
 #registry_mirrors:

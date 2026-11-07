@@ -71,6 +71,8 @@ machine_variant: desktop
 #   jetbrains       the JetBrains IDEs listed in jetbrains.yml
 #   x2go_server     the X2Go server, for remote desktop sessions
 #   personal_data   syncthing
+#   personal_apt    the personal apt repo on the local network, if one is
+#                   found (personal-apt.yml)
 #
 # jetbrains and personal_data are off in every variant - turn them on with
 # machine_features_enabled in local.yml.
@@ -78,11 +80,14 @@ machine_variant_features:
   desktop:
   - desktop
   - personalization
+  - personal_apt
   remote-desktop:
   - desktop
   - personalization
   - x2go_server
-  console-only: []
+  - personal_apt
+  console-only:
+  - personal_apt
 
 # The features enabled on this machine: its variant's features, adjusted by
 # machine_features_enabled and machine_features_disabled from local.yml.
