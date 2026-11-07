@@ -65,8 +65,13 @@
         https://ppa.launchpadcontent.net/{{ launchpad_ppa }}/ubuntu
         {{ launchpad_ppa_release_name }} main
 
+  # Refresh stale package lists first: a PPA drops superseded builds, so an
+  # old list can point apt at a .deb that's gone (404). Lists fetched within
+  # the hour are fresh enough, which saves an update per PPA.
   - name: Install packages from ppa:{{ launchpad_ppa }}
-    package:
+    apt:
       name: "{{ launchpad_ppa_packages }}"
       state: latest
+      update_cache: true
+      cache_valid_time: 3600
     when: launchpad_ppa_packages | default([]) | length > 0
