@@ -26,6 +26,45 @@
     when: grub_menu_timeout is none
     notify: update grub
 
+  # Keep shim at the removable path EFI/BOOT/BOOTX64.EFI, which firmware boots
+  # when its own boot entries are lost (e.g. after an NVRAM reset). Ubuntu's
+  # layout: shim, its fallback (fbx64), which recreates the boot entry from
+  # EFI/ubuntu/BOOTX64.CSV, and MokManager. grub-install keeps these up to
+  # date while grub2/no_efi_extra_removable is false, so existing files are
+  # left alone.
+  - name: Check for Ubuntu's shim on the ESP
+    stat:
+      path: /boot/efi/EFI/ubuntu/shimx64.efi
+    register: esp_shim
+
+  - name: Keep shim at the removable path
+    when: esp_shim.stat.exists
+    block:
+    - name: Have grub-install maintain the removable path
+      debconf:
+        name: grub-efi-amd64
+        question: grub2/no_efi_extra_removable
+        vtype: boolean
+        value: "false"
+
+    - name: Ensure EFI/BOOT exists
+      file:
+        path: /boot/efi/EFI/BOOT
+        state: directory
+
+    - name: Install shim at the removable path
+      copy:
+        src: "{{ item.src }}"
+        dest: /boot/efi/EFI/BOOT/{{ item.dest }}
+        remote_src: true
+        force: false
+      loop:
+      - {src: /boot/efi/EFI/ubuntu/shimx64.efi, dest: BOOTX64.EFI}
+      - {src: /boot/efi/EFI/ubuntu/mmx64.efi, dest: mmx64.efi}
+      - {src: /usr/lib/shim/fbx64.efi, dest: fbx64.efi}
+      loop_control:
+        label: "{{ item.dest }}"
+
   handlers:
   - name: update grub
     command: update-grub
