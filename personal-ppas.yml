@@ -14,6 +14,11 @@
       packages: [podman-desktop-ext]
     - name: w-rouesnel/mfa-keyring
       packages: [mfa-keyring, libpam-mfa-keyring]
+    # Patched rebuilds of Ubuntu packages (gdm3, gnome-shell). Nothing is
+    # installed from it: where those packages are installed, apt upgrades
+    # them to the patched versions.
+    - name: w-rouesnel/ubuntu-qol
+      packages: []
   tasks:
   - name: Check if pam_pwquality is enabled before installing
     command: grep -q pam_pwquality.so /etc/pam.d/common-password
