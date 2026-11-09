@@ -10,6 +10,10 @@
 # Only the pools holding / and /boot are cached by default: a generated unit
 # for a data pool that fails to import would hold up local-fs.target. Add more
 # with zfs_mount_cache_pools in local.yml. Skipped on machines without ZFS.
+#
+# /tmp is ephemeral disk, not RAM. On a ZFS root it gets a dataset of its own
+# (<root pool>/tmp, created if no dataset is mounted at /tmp); elsewhere it's
+# a directory on /, with Ubuntu's tmpfs tmp.mount masked.
 - hosts: localhost
   connection: local
   become: true
@@ -33,6 +37,46 @@
       register: zfs_system_pools
       changed_when: false
       check_mode: false
+
+    - name: Find the root pool and any dataset mounted at /tmp
+      shell: |
+        set -o pipefail
+        zfs list -H -t filesystem -o name,mountpoint \
+          | awk '$2 == "/" { split($1, p, "/"); print "root " p[1] }
+                 $2 == "/tmp" { print "tmp " $1 }'
+      args:
+        executable: /bin/bash
+      register: zfs_tmp_probe
+      changed_when: false
+      check_mode: false
+
+    - set_fact:
+        zfs_root_pool: "{{ zfs_tmp_probe.stdout_lines | select('match', '^root ') | map('regex_replace', '^root ', '') | first | default('') }}"
+        zfs_tmp_dataset: "{{ zfs_tmp_probe.stdout_lines | select('match', '^tmp ') | map('regex_replace', '^tmp ', '') | first | default('') }}"
+
+    # Created unmounted (-u): mounting over a live /tmp would hide what's in
+    # it, such as tmux sockets. It mounts at the next boot. The mode is set
+    # through a private mount; if anything fails, the empty dataset goes again
+    # so the next run retries.
+    - name: Create a /tmp dataset
+      shell: |
+        set -eu
+        ds={{ (zfs_root_pool ~ '/tmp') | quote }}
+        zfs create -u \
+          -o mountpoint=/tmp -o quota={{ zfs_tmp_quota | quote }} \
+          -o sync=disabled -o setuid=off -o devices=off -o exec=on \
+          -o atime=off -o com.sun:auto-snapshot=false "$ds"
+        dir=$(mktemp -d)
+        trap 'umount "$dir" 2>/dev/null; rmdir "$dir"' EXIT
+        if ! { mount -t zfs -o zfsutil "$ds" "$dir" && chmod 1777 "$dir"; }; then
+          umount "$dir" 2>/dev/null || true
+          zfs destroy "$ds"
+          exit 1
+        fi
+      when:
+      - zfs_root_pool | length > 0
+      - zfs_tmp_dataset | length == 0
+      register: zfs_tmp_created
 
     - name: Ensure the zfs-list cache directory exists
       file:
@@ -69,3 +113,11 @@
         name: zfs-zed.service
         enabled: true
         state: started
+
+  # zfs-mount-generator names a /tmp dataset's unit tmp.mount too, and a mask
+  # would hide it (the dataset would then mount late, from zfs-mount), so only
+  # mask Ubuntu's tmpfs unit when there's no /tmp dataset. Applies at boot.
+  - name: Keep /tmp off tmpfs
+    systemd:
+      name: tmp.mount
+      masked: "{{ (zfs_tmp_dataset | default('')) | length == 0 and not (zfs_tmp_created | default({}) is changed) }}"

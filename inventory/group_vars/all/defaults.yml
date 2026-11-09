@@ -53,6 +53,9 @@ clang_versions:
 # The pools holding / and /boot are always included.
 zfs_mount_cache_pools: []
 
+# Quota for the /tmp dataset zfs.yml creates on a ZFS root.
+zfs_tmp_quota: 150G
+
 # Node.js versions nvm.yml installs, in nvm syntax ("lts/*", "node", "22",
 # "v20.11.0"...), and the one new shells use by default.
 nvm_node_versions:
