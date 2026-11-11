@@ -19,6 +19,10 @@ persistent_user_config:
 
 apt_keyring_dir: /etc/apt/keyrings
 
+# Mozilla's APT repo signing key (tasks/mozilla-apt.yml). A downloaded key that
+# doesn't match isn't installed.
+mozilla_apt_key_fingerprint: 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
+
 # Clevis disk unlock (clevis.yml). Opt-in per machine in local.yml, since it
 # needs the machine's LUKS device(s) and binds the boot path. Off by default.
 clevis_unlock: false
@@ -76,8 +80,10 @@ machine_variant: desktop
 #   personal_data   syncthing
 #   personal_apt    the personal apt repo on the local network, if one is
 #                   found (personal-apt.yml)
+#   firefox_esr     Firefox ESR from Mozilla's APT repo, e.g. for headless
+#                   browsing by agents (firefox-esr.yml). Off in every variant.
 #
-# jetbrains and personal_data are off in every variant - turn them on with
+# jetbrains, personal_data and firefox_esr are off in every variant - turn them on with
 # machine_features_enabled in local.yml.
 machine_variant_features:
   desktop:

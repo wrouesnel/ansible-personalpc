@@ -4,35 +4,8 @@
   connection: local
   become: true
   tasks:
-  - name: Download Mozilla Key
-    get_url:
-      url: https://packages.mozilla.org/apt/repo-signing-key.gpg
-      dest: "{{apt_keyring_dir}}/packages.mozilla.org.asc"
-      # Always refetch so upstream key rotations are picked up.
-      force: true
+  - include_tasks: tasks/mozilla-apt.yml
 
-  - name: Add Firefox repo
-    apt_repository:
-      filename: mozilla-firefox
-      repo: "{{item}}"
-    loop:
-    - deb [arch=amd64 signed-by={{apt_keyring_dir}}/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main
-
-  - name: Pin Firefox
-    copy:
-      content: |
-        Package: firefox
-        Pin: release n={{ ansible_distribution_release }}
-        Pin-Priority: 1
-
-        Package: *
-        Pin: origin packages.mozilla.org
-        Pin-Priority: 1001
-      dest: /etc/apt/preferences.d/mozilla-firefox
-      owner: root
-      group: root
-      mode: "644"
-  
   - name: Install Firefox
     apt:
       name: 

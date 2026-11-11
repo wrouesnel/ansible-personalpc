@@ -1,0 +1,47 @@
+# Mozilla's APT repo (packages.mozilla.org), pinned above Ubuntu's snap
+# transitional firefox. Used by firefox.yml and firefox-esr.yml.
+# The key is refetched each run so a rotation is picked up, but only
+# installed once its fingerprint checks out.
+- name: Download the Mozilla APT signing key
+  get_url:
+    url: https://packages.mozilla.org/apt/repo-signing-key.gpg
+    dest: "{{ apt_keyring_dir }}/packages.mozilla.org.asc.new"
+    mode: "0644"
+    force: true
+  changed_when: false
+
+- name: Check the Mozilla APT signing key fingerprint
+  shell: >-
+    gpg --show-keys --with-colons {{ (apt_keyring_dir ~ '/packages.mozilla.org.asc.new') | quote }}
+    | awk -F: '$1 == "fpr" { print $10; exit }'
+  register: mozilla_key_fpr
+  changed_when: false
+  check_mode: false
+  failed_when: mozilla_key_fpr.stdout != mozilla_apt_key_fingerprint
+
+- name: Install the Mozilla APT signing key
+  copy:
+    src: "{{ apt_keyring_dir }}/packages.mozilla.org.asc.new"
+    dest: "{{ apt_keyring_dir }}/packages.mozilla.org.asc"
+    remote_src: true
+    mode: "0644"
+
+- name: Add the Mozilla APT repo
+  apt_repository:
+    filename: mozilla-firefox
+    repo: deb [arch=amd64 signed-by={{ apt_keyring_dir }}/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main
+
+- name: Pin the Mozilla APT repo
+  copy:
+    content: |
+      Package: firefox
+      Pin: release n={{ ansible_distribution_release }}
+      Pin-Priority: 1
+
+      Package: *
+      Pin: origin packages.mozilla.org
+      Pin-Priority: 1001
+    dest: /etc/apt/preferences.d/mozilla-firefox
+    owner: root
+    group: root
+    mode: "0644"

@@ -1,0 +1,16 @@
+---
+# Firefox ESR from Mozilla's APT repo (the firefox_esr feature). Unlike the
+# release build it honours xpinstall.signatures.required=false, for
+# self-built extensions, and it works headless, so it suits agents on
+# console-only machines. It installs alongside firefox, under its own name.
+- hosts: localhost
+  connection: local
+  become: true
+  tasks:
+  - include_tasks: tasks/mozilla-apt.yml
+
+  - name: Install Firefox ESR
+    apt:
+      name: firefox-esr
+      update_cache: true
+      state: latest
