@@ -50,6 +50,9 @@ session named `<hostname>-agent-coordinator`, for the user running the playbook.
 Its working directory is `~/claude`, so its files stay out of that user's home.
 It resumes its last conversation at boot and brings back the other sessions that
 were running, and the OOM killer picks it last.
+Every Claude session that user runs starts with Remote Control on
+(`remoteControlAtStartup`); set `claude_remote_control_at_startup: false` to
+leave that to each session.
 It runs with `--permission-mode bypassPermissions`, and that user gets
 passwordless sudo for good, so only enable this on a machine meant to be run by
 agents.

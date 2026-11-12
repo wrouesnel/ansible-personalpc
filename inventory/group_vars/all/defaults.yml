@@ -43,6 +43,10 @@ clevis_initramfs_network: ip=dhcp
 # user has signed in with claude-box-login. Off by default.
 claude_box: false
 
+# On an agent host, start Remote Control in every Claude session (the
+# remoteControlAtStartup setting), not only in the coordinator.
+claude_remote_control_at_startup: true
+
 # Passwordless sudo for the user running the playbook (sudo.yml), for machines
 # agents run unattended. claude_box turns it on regardless. Off by default.
 passwordless_sudo: false
