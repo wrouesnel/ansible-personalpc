@@ -12,11 +12,23 @@
       group: root
       mode: "0644"
   
-  - name: Set inotify user watches
-    sysctl: 
-      name: fs.inotify.max_user_watches
-      value: '2097152'
+  # Editors, file watchers and many concurrent Claude sessions run through
+  # the default inotify limits (128 instances especially). A sysctl.d file,
+  # since newer Ubuntu releases don't read /etc/sysctl.conf at boot.
+  - name: Raise the inotify limits
+    sysctl:
+      name: "{{ item.key }}"
+      value: "{{ item.value }}"
+      sysctl_file: /etc/sysctl.d/90-inotify.conf
+      sysctl_set: true
       state: present
+    loop: "{{ inotify_limits | dict2items }}"
+
+  - name: Remove the old inotify setting from /etc/sysctl.conf
+    lineinfile:
+      path: /etc/sysctl.conf
+      regexp: '^fs\.inotify\.max_user_watches\s*='
+      state: absent
   
 - hosts: localhost
   connection: local

@@ -19,6 +19,11 @@ persistent_user_config:
 
 apt_keyring_dir: /etc/apt/keyrings
 
+# inotify limits (config.yml, /etc/sysctl.d/90-inotify.conf).
+inotify_limits:
+  fs.inotify.max_user_instances: 1024
+  fs.inotify.max_user_watches: 2097152
+
 # Mozilla's APT repo signing key (tasks/mozilla-apt.yml). A downloaded key that
 # doesn't match isn't installed.
 mozilla_apt_key_fingerprint: 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
