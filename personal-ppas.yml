@@ -19,6 +19,10 @@
     # them to the patched versions.
     - name: w-rouesnel/ubuntu-qol
       packages: []
+    # Patched network-manager rebuild for WireGuard (routes) handling.
+    # Like ubuntu-qol, apt upgrades an installed network-manager to it.
+    - name: w-rouesnel/network-manager-wireguard
+      packages: []
   tasks:
   - name: Check if pam_pwquality is enabled before installing
     command: grep -q pam_pwquality.so /etc/pam.d/common-password
