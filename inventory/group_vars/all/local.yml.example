@@ -24,6 +24,7 @@
 #machine_features_enabled:
 #- jetbrains        # a multi-GB download
 #- personal_data    # syncthing
+#- bambustudio      # BambuStudio, from its release AppImage
 #machine_features_disabled:
 #- personalization  # dconf and GTK settings
 #- x2go_server
@@ -47,6 +48,14 @@ network:
 
 # The personal apt repo's URL, if it isn't at https://apt.<network.domain>.
 #personal_apt_url: https://apt.home.example.com
+
+# CA certificates BambuStudio should trust for printers (bambustudio feature),
+# e.g. a virtual printer's CA. Appended to Studio's bundled printer.cer.
+#bambustudio_printer_ca_certs:
+#- |
+#  -----BEGIN CERTIFICATE-----
+#  ...
+#  -----END CERTIFICATE-----
 
 # Explicit podman registry mirrors, per registry.
 #registry_mirrors:

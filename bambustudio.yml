@@ -1,0 +1,114 @@
+---
+# BambuStudio, from the GitHub release AppImage, extracted into bambustudio_dir
+# (no FUSE needed), and run from there as <dir>/AppRun. The CLI slices without
+# a display (`AppRun --slice 0 --load-settings ... --export-3mf ...`): the
+# ubu24 build's GLFW is Wayland-only, so xvfb doesn't help, and with no display
+# Studio just skips the plate thumbnails. Upgrade by bumping
+# bambustudio_version, bambustudio_asset and bambustudio_sha256 in defaults.yml.
+- hosts: localhost
+  connection: local
+  become: false
+  tasks:
+  - name: BambuStudio runtime packages
+    become: true
+    apt:
+      name:
+      - libwebkit2gtk-4.1-0
+      - gstreamer1.0-plugins-base
+      - gstreamer1.0-plugins-good
+      - gstreamer1.0-plugins-bad
+      - gstreamer1.0-libav
+      state: present
+
+  # The asset name holds the version and build stamp, so it marks which
+  # release is extracted in bambustudio_dir.
+  - name: Check the installed BambuStudio release
+    slurp:
+      src: "{{ bambustudio_dir }}/.installed-asset"
+    register: bambustudio_installed
+    failed_when: false
+
+  - name: Install BambuStudio {{ bambustudio_version }}
+    when: (bambustudio_installed.content | default('') | b64decode | trim) != bambustudio_asset
+    block:
+    - name: Make a working directory
+      tempfile:
+        state: directory
+        prefix: bambustudio.
+      register: bambustudio_tmp
+
+    - name: Download the AppImage
+      get_url:
+        url: "https://github.com/bambulab/BambuStudio/releases/download/v{{ bambustudio_version }}/{{ bambustudio_asset }}"
+        dest: "{{ bambustudio_tmp.path }}/{{ bambustudio_asset }}"
+        checksum: "sha256:{{ bambustudio_sha256 }}"
+        mode: "0755"
+
+    - name: Extract the AppImage
+      command:
+        argv: ["{{ bambustudio_tmp.path }}/{{ bambustudio_asset }}", --appimage-extract]
+        chdir: "{{ bambustudio_tmp.path }}"
+        creates: "{{ bambustudio_tmp.path }}/squashfs-root/AppRun"
+
+    # Kept so the CA task below always builds printer.cer from Bambu's own copy.
+    - name: Keep Bambu's printer certificates
+      copy:
+        src: "{{ bambustudio_tmp.path }}/squashfs-root/resources/cert/printer.cer"
+        dest: "{{ bambustudio_tmp.path }}/squashfs-root/resources/cert/printer.cer.orig"
+        remote_src: true
+
+    - name: Mark the release
+      copy:
+        content: "{{ bambustudio_asset }}\n"
+        dest: "{{ bambustudio_tmp.path }}/squashfs-root/.installed-asset"
+
+    - name: Replace the installed copy
+      shell: |
+        set -e
+        rm -rf "$DIR.old"
+        if [ -e "$DIR" ]; then mv "$DIR" "$DIR.old"; fi
+        mkdir -p "$(dirname "$DIR")"
+        mv "$TMP/squashfs-root" "$DIR"
+        rm -rf "$DIR.old"
+      environment:
+        DIR: "{{ bambustudio_dir }}"
+        TMP: "{{ bambustudio_tmp.path }}"
+
+    always:
+    - name: Remove the working directory
+      file:
+        path: "{{ bambustudio_tmp.path }}"
+        state: absent
+      when: bambustudio_tmp.path is defined
+
+  # Studio checks printer TLS against its bundled printer.cer, not the system
+  # trust store, and every install replaces that file. Rebuild it from Bambu's
+  # copy plus bambustudio_printer_ca_certs (which restores it when that's empty).
+  - name: Read Bambu's printer certificates
+    slurp:
+      src: "{{ bambustudio_dir }}/resources/cert/printer.cer.orig"
+    register: bambustudio_bambu_certs
+
+  - name: Add the extra printer CAs
+    copy:
+      content: >-
+        {{ ([bambustudio_bambu_certs.content | b64decode | trim]
+            + bambustudio_printer_ca_certs | map('trim') | list) | join('\n') }}{{ '\n' }}
+      dest: "{{ bambustudio_dir }}/resources/cert/printer.cer"
+      mode: "0644"
+
+  - name: Read the bundled desktop entry
+    slurp:
+      src: "{{ bambustudio_dir }}/BambuStudio.desktop"
+    register: bambustudio_desktop
+    when: "'desktop' in machine_features"
+
+  - name: Add BambuStudio to the menu
+    copy:
+      content: >-
+        {{ bambustudio_desktop.content | b64decode
+           | regex_replace('(?m)^Exec=AppRun', 'Exec=' ~ bambustudio_dir ~ '/AppRun')
+           | regex_replace('(?m)^Icon=.*$', 'Icon=' ~ bambustudio_dir ~ '/BambuStudio.png') }}
+      dest: "{{ home_dir }}/.local/share/applications/BambuStudio.desktop"
+      mode: "0644"
+    when: "'desktop' in machine_features"

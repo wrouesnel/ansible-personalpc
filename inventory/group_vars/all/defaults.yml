@@ -69,6 +69,18 @@ zfs_mount_cache_pools: []
 # Quota for the /tmp dataset zfs.yml creates on a ZFS root.
 zfs_tmp_quota: 150G
 
+# BambuStudio (the bambustudio feature): the GitHub release AppImage from
+# bambulab/BambuStudio, extracted into bambustudio_dir. Upgrade by changing all
+# three of the version, asset name and its sha256 (the release API lists it).
+bambustudio_version: 02.09.02.62
+bambustudio_asset: BambuStudio_ubu24-v02.09.02.62-20261124164959.AppImage
+bambustudio_sha256: 01a9d25179df6495ecb3d402628232b31a10cff1f8991f052988383adf680eea
+bambustudio_dir: "{{ user_dirs.opt }}/bambustudio"
+# Extra CA certificates (PEM strings) Studio trusts for printer connections,
+# such as a virtual printer's CA. Studio checks printers against its own
+# bundled resources/cert/printer.cer, so these are appended to it.
+bambustudio_printer_ca_certs: []
+
 # Node.js versions nvm.yml installs, in nvm syntax ("lts/*", "node", "22",
 # "v20.11.0"...), and the one new shells use by default.
 nvm_node_versions:
@@ -91,8 +103,10 @@ machine_variant: desktop
 #                   found (personal-apt.yml)
 #   firefox_esr     Firefox ESR from Mozilla's APT repo, e.g. for headless
 #                   browsing by agents (firefox-esr.yml). Off in every variant.
+#   bambustudio     BambuStudio from its release AppImage (bambustudio.yml).
+#                   Off in every variant.
 #
-# jetbrains, personal_data and firefox_esr are off in every variant - turn them on with
+# jetbrains, personal_data, firefox_esr and bambustudio are off in every variant - turn them on with
 # machine_features_enabled in local.yml.
 machine_variant_features:
   desktop:

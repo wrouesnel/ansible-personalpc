@@ -60,6 +60,8 @@
   when: "'desktop' in machine_features"
 - import_playbook: firefox-esr.yml
   when: "'firefox_esr' in machine_features"
+- import_playbook: bambustudio.yml
+  when: "'bambustudio' in machine_features"
 - import_playbook: thunderbird.yml
   when: "'desktop' in machine_features"
 - import_playbook: syncthing.yml
