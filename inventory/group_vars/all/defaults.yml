@@ -81,6 +81,20 @@ bambustudio_dir: "{{ user_dirs.opt }}/bambustudio"
 # bundled resources/cert/printer.cer, so these are appended to it.
 bambustudio_printer_ca_certs: []
 
+# The desktop session xrdp logins get (xrdp_server feature): the machine's own
+# desktop environment if it has one, otherwise a light Xfce session.
+xrdp_session: "{{ desktop_environment if 'desktop' in machine_features else 'xfce' }}"
+xrdp_sessions:
+  xfce:
+    packages: [xfce4-session, xfwm4, xfce4-panel, xfdesktop4, xfce4-settings, thunar, xfce4-terminal]
+    command: startxfce4
+  mate:
+    packages: []
+    command: mate-session
+  cinnamon:
+    packages: []
+    command: cinnamon-session-cinnamon2d
+
 # Node.js versions nvm.yml installs, in nvm syntax ("lts/*", "node", "22",
 # "v20.11.0"...), and the one new shells use by default.
 nvm_node_versions:
@@ -105,8 +119,10 @@ machine_variant: desktop
 #                   browsing by agents (firefox-esr.yml). Off in every variant.
 #   bambustudio     BambuStudio from its release AppImage (bambustudio.yml).
 #                   Off in every variant.
+#   xrdp_server     an RDP server for logging in with a local account
+#                   (xrdp-server.yml). Off in every variant.
 #
-# jetbrains, personal_data, firefox_esr and bambustudio are off in every variant - turn them on with
+# jetbrains, personal_data, firefox_esr, bambustudio and xrdp_server are off in every variant - turn them on with
 # machine_features_enabled in local.yml.
 machine_variant_features:
   desktop:

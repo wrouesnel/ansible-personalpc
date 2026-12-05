@@ -1,0 +1,62 @@
+---
+# xrdp server - only imported by site.yml with the xrdp_server feature.
+# Users log in over RDP (port 3389) with their own account (PAM). Each login
+# gets its own Xorg session (xorgxrdp) running xrdp_session.
+#
+# The session runs on a private D-Bus bus (dbus-run-session) and doesn't go
+# through /etc/X11/Xsession, whose scripts would push DISPLAY and the rest of
+# the session's environment into the user's systemd manager - where services
+# started later (e.g. on a lingering, headless user) would pick it up.
+- hosts: localhost
+  connection: local
+  become: true
+  tasks:
+  - name: Check the xrdp session is known
+    assert:
+      that: xrdp_session in xrdp_sessions
+      fail_msg: >-
+        xrdp_session '{{ xrdp_session }}' is not one of
+        {{ xrdp_sessions.keys() | join(', ') }}
+
+  - name: xrdp and the session packages
+    apt:
+      name: "{{ ['xrdp', 'xorgxrdp', 'dbus-x11'] + xrdp_sessions[xrdp_session].packages }}"
+      install_recommends: false
+      state: present
+
+  - name: Session start script
+    copy:
+      dest: /etc/xrdp/startwm-session.sh
+      mode: "0755"
+      content: |
+        #!/bin/sh
+        # Managed by ansible-personalpc (xrdp-server.yml).
+        [ -r /etc/profile ] && . /etc/profile
+        [ -r "$HOME/.profile" ] && . "$HOME/.profile"
+        unset DBUS_SESSION_BUS_ADDRESS
+        exec dbus-run-session -- {{ xrdp_sessions[xrdp_session].command }}
+    notify: restart xrdp
+
+  - name: Start sessions with that script
+    ini_file:
+      path: /etc/xrdp/sesman.ini
+      section: Globals
+      option: DefaultWindowManager
+      value: /etc/xrdp/startwm-session.sh
+      no_extra_spaces: true
+    notify: restart xrdp
+
+  - name: Run xrdp
+    systemd:
+      name: xrdp.service
+      enabled: true
+      state: started
+
+  handlers:
+  - name: restart xrdp
+    systemd:
+      name: "{{ item }}"
+      state: restarted
+    loop:
+    - xrdp-sesman.service
+    - xrdp.service

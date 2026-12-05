@@ -101,14 +101,16 @@
     slurp:
       src: "{{ bambustudio_dir }}/BambuStudio.desktop"
     register: bambustudio_desktop
-    when: "'desktop' in machine_features"
+    when: "'desktop' in machine_features or 'xrdp_server' in machine_features"
 
+  # SSL_CERT_FILE: without it Studio asks on every launch whether to use the
+  # system certificates.
   - name: Add BambuStudio to the menu
     copy:
       content: >-
         {{ bambustudio_desktop.content | b64decode
-           | regex_replace('(?m)^Exec=AppRun', 'Exec=' ~ bambustudio_dir ~ '/AppRun')
+           | regex_replace('(?m)^Exec=AppRun', 'Exec=env SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt ' ~ bambustudio_dir ~ '/AppRun')
            | regex_replace('(?m)^Icon=.*$', 'Icon=' ~ bambustudio_dir ~ '/BambuStudio.png') }}
       dest: "{{ home_dir }}/.local/share/applications/BambuStudio.desktop"
       mode: "0644"
-    when: "'desktop' in machine_features"
+    when: "'desktop' in machine_features or 'xrdp_server' in machine_features"

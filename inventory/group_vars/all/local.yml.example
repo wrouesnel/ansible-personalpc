@@ -25,6 +25,7 @@
 #- jetbrains        # a multi-GB download
 #- personal_data    # syncthing
 #- bambustudio      # BambuStudio, from its release AppImage
+#- xrdp_server      # RDP logins with a local account (port 3389)
 #machine_features_disabled:
 #- personalization  # dconf and GTK settings
 #- x2go_server

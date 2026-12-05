@@ -93,6 +93,8 @@
 
 - import_playbook: x2go-server.yml
   when: "'x2go_server' in machine_features"
+- import_playbook: xrdp-server.yml
+  when: "'xrdp_server' in machine_features"
 
 #- import_playbook: opensnitch.yml
 
