@@ -7,9 +7,17 @@
 # through /etc/X11/Xsession, whose scripts would push DISPLAY and the rest of
 # the session's environment into the user's systemd manager - where services
 # started later (e.g. on a lingering, headless user) would pick it up.
+#
+# xrdp_source_build: build xrdp and xorgxrdp from pinned upstream commits
+# (into /usr/local) instead of Ubuntu's packages, for H.264 (x264, OpenH264)
+# and NVENC. xrdp_nvidia_bus_id: run sessions' Xorg on that NVIDIA GPU, so
+# applications render on it and xrdp encodes H.264 with NVENC (accel assist).
 - hosts: localhost
   connection: local
   become: true
+  vars:
+    xrdp_src_dir: /usr/local/src
+    xrdp_build_stamp: "xrdp={{ xrdp_source_commit }} xorgxrdp={{ xorgxrdp_source_commit }}"
   tasks:
   - name: Check the xrdp session is known
     assert:
@@ -18,11 +26,135 @@
         xrdp_session '{{ xrdp_session }}' is not one of
         {{ xrdp_sessions.keys() | join(', ') }}
 
-  - name: xrdp and the session packages
+  - name: xrdp from Ubuntu
     apt:
-      name: "{{ ['xrdp', 'xorgxrdp', 'dbus-x11'] + xrdp_sessions[xrdp_session].packages }}"
+      name: [xrdp, xorgxrdp]
       install_recommends: false
       state: present
+    when: not xrdp_source_build | bool
+
+  - name: Session packages
+    apt:
+      name: "{{ ['dbus-x11'] + xrdp_sessions[xrdp_session].packages }}"
+      install_recommends: false
+      state: present
+
+  - name: Build xrdp from source
+    when: xrdp_source_build | bool
+    block:
+    - name: Build dependencies
+      apt:
+        name:
+        - build-essential
+        - autoconf
+        - automake
+        - libtool
+        - pkg-config
+        - nasm
+        - git
+        - ssl-cert
+        - xserver-xorg-core
+        - libssl-dev
+        - libpam0g-dev
+        - libx11-dev
+        - libxfixes-dev
+        - libxrandr-dev
+        - libxkbfile-dev
+        - libjpeg-dev
+        - libfuse3-dev
+        - libopus-dev
+        - libmp3lame-dev
+        - libpixman-1-dev
+        - libimlib2-dev
+        - libfreetype-dev
+        - libx264-dev
+        - libopenh264-dev
+        - libepoxy-dev
+        - libgl-dev
+        - libegl-dev
+        - libdrm-dev
+        - libgbm-dev
+        - xserver-xorg-dev
+        install_recommends: false
+        state: present
+
+    - name: Check the installed build
+      slurp:
+        src: "{{ xrdp_src_dir }}/xrdp-build-stamp"
+      register: xrdp_installed_build
+      failed_when: false
+
+    - name: Build and install
+      when: (xrdp_installed_build.content | default('') | b64decode | trim) != xrdp_build_stamp
+      block:
+      - name: Fetch xrdp
+        git:
+          repo: https://github.com/neutrinolabs/xrdp.git
+          dest: "{{ xrdp_src_dir }}/xrdp"
+          version: "{{ xrdp_source_commit }}"
+          recursive: true
+          force: true
+
+      - name: Fetch xorgxrdp
+        git:
+          repo: https://github.com/neutrinolabs/xorgxrdp.git
+          dest: "{{ xrdp_src_dir }}/xorgxrdp"
+          version: "{{ xorgxrdp_source_commit }}"
+          force: true
+
+      # Not purged: /etc/xrdp stays, and make install refreshes it.
+      - name: Remove Ubuntu's xrdp
+        apt:
+          name: [xrdp, xorgxrdp]
+          state: absent
+
+      - name: Build and install xrdp
+        shell: |
+          set -e
+          git clean -fdxq
+          git submodule foreach --recursive git clean -fdxq
+          ./bootstrap
+          ./configure --prefix=/usr/local --sysconfdir=/etc --localstatedir=/var \
+            --runstatedir=/run \
+            --with-systemdsystemunitdir=/usr/local/lib/systemd/system \
+            --enable-pam --enable-pam-config=debian --enable-ipv6 --enable-vsock \
+            --enable-fuse --enable-jpeg --enable-rfxcodec --enable-painter \
+            --enable-pixman --enable-opus --enable-mp3lame \
+            --with-imlib2 --with-freetype2 \
+            --enable-x264 --enable-openh264 --enable-nvenc
+          make -j"$(nproc)"
+          make install
+          ldconfig
+        args:
+          chdir: "{{ xrdp_src_dir }}/xrdp"
+          executable: /bin/bash
+
+      - name: Build and install xorgxrdp
+        shell: |
+          set -e
+          git clean -fdxq
+          ./bootstrap
+          PKG_CONFIG_PATH=/usr/local/lib/pkgconfig ./configure \
+            --prefix=/usr/local --sysconfdir=/etc --enable-lrandr
+          make -j"$(nproc)"
+          make install
+        args:
+          chdir: "{{ xrdp_src_dir }}/xorgxrdp"
+          executable: /bin/bash
+
+      - name: Record the installed build
+        copy:
+          content: "{{ xrdp_build_stamp }}\n"
+          dest: "{{ xrdp_src_dir }}/xrdp-build-stamp"
+        notify: restart xrdp
+
+  # Upstream's default is the Xorg wrapper, which only allows console users.
+  - name: Run Xorg directly
+    replace:
+      path: /etc/xrdp/sesman.ini
+      regexp: '^param=Xorg$'
+      replace: param=/usr/lib/xorg/Xorg
+    notify: restart xrdp
 
   - name: Session start script
     copy:
@@ -46,17 +178,65 @@
       no_extra_spaces: true
     notify: restart xrdp
 
+  # The NVIDIA GPU, if any: sessions' Xorg loads the nvidia driver headless,
+  # with xorgxrdp's xorg_nvidia.conf.
+  - name: Check the NVIDIA driver's kernel module is current
+    shell: |
+      [ -r /sys/module/nvidia/version ] || exit 0
+      loaded=$(cat /sys/module/nvidia/version)
+      installed=$(modinfo -F version nvidia 2>/dev/null || echo "$loaded")
+      [ "$loaded" = "$installed" ] || echo "loaded $loaded, installed $installed"
+    register: xrdp_nvidia_mismatch
+    changed_when: false
+    check_mode: false
+    when: xrdp_nvidia_bus_id is not none
+
+  - name: Warn about a stale NVIDIA kernel module
+    debug:
+      msg: >-
+        The NVIDIA kernel module ({{ xrdp_nvidia_mismatch.stdout }}) doesn't
+        match the driver's libraries, so GPU sessions will fail until a reboot
+        (or a reload of the nvidia modules).
+    when: xrdp_nvidia_bus_id is not none and xrdp_nvidia_mismatch.stdout | length > 0
+
+  - name: Point the NVIDIA config at the GPU
+    replace:
+      path: /etc/X11/xrdp/xorg_nvidia.conf
+      regexp: '^(\s*)BusID\s+".*"$'
+      replace: '\1BusID "{{ xrdp_nvidia_bus_id }}"'
+    when: xrdp_nvidia_bus_id is not none
+    notify: restart xrdp
+
+  - name: Choose the sessions' Xorg config
+    replace:
+      path: /etc/xrdp/sesman.ini
+      regexp: '^param=xrdp/xorg(_nvidia)?\.conf$'
+      replace: "param=xrdp/{{ 'xorg_nvidia.conf' if xrdp_nvidia_bus_id is not none else 'xorg.conf' }}"
+    notify: restart xrdp
+
+  - name: Encode with NVENC through xrdp's accel assist
+    ini_file:
+      path: /etc/xrdp/sesman.ini
+      section: SessionVariables
+      option: XRDP_USE_ACCEL_ASSIST
+      value: "1"
+      no_extra_spaces: true
+      state: "{{ 'present' if xrdp_nvidia_bus_id is not none and xrdp_source_build | bool else 'absent' }}"
+    notify: restart xrdp
+
   - name: Run xrdp
     systemd:
       name: xrdp.service
       enabled: true
       state: started
+      daemon_reload: true
 
   handlers:
   - name: restart xrdp
     systemd:
       name: "{{ item }}"
       state: restarted
+      daemon_reload: true
     loop:
     - xrdp-sesman.service
     - xrdp.service

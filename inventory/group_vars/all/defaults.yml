@@ -94,6 +94,17 @@ xrdp_sessions:
   cinnamon:
     packages: []
     command: cinnamon-session-cinnamon2d
+# Build xrdp and xorgxrdp from these upstream commits (into /usr/local)
+# instead of Ubuntu's packages: Ubuntu's xrdp has no H.264, and NVENC is only
+# on upstream's devel branch. Bump the commits to upgrade.
+xrdp_source_build: false
+xrdp_source_commit: 5a35dfdbde2f2b253d9a78f5c2c75b51eedd7c86
+xorgxrdp_source_commit: 59d0735c4321b5baff3feaa980a01f78a1c1e96f
+# An NVIDIA GPU for xrdp sessions, as an Xorg BusID ("PCI:<bus>:<dev>:<fn>",
+# decimal - lspci shows hex). Sessions' Xorg then runs the nvidia driver on
+# it, so applications render on the GPU, and with xrdp_source_build xrdp
+# encodes H.264 on it with NVENC.
+xrdp_nvidia_bus_id: ~
 
 # Node.js versions nvm.yml installs, in nvm syntax ("lts/*", "node", "22",
 # "v20.11.0"...), and the one new shells use by default.

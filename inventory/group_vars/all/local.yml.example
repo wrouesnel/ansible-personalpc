@@ -50,6 +50,11 @@ network:
 # The personal apt repo's URL, if it isn't at https://apt.<network.domain>.
 #personal_apt_url: https://apt.home.example.com
 
+# xrdp_server: build xrdp from upstream for H.264/NVENC, and render sessions
+# on an NVIDIA GPU (Xorg BusID, decimal).
+#xrdp_source_build: true
+#xrdp_nvidia_bus_id: PCI:23:0:0
+
 # CA certificates BambuStudio should trust for printers (bambustudio feature),
 # e.g. a virtual printer's CA. Appended to Studio's bundled printer.cer.
 #bambustudio_printer_ca_certs:
