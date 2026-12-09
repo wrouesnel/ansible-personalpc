@@ -121,3 +121,16 @@
     systemd:
       name: tmp.mount
       masked: "{{ (zfs_tmp_dataset | default('')) | length == 0 and not (zfs_tmp_created | default({}) is changed) }}"
+
+  # /tmp persists across boots here, and Ubuntu's tmp.conf deletes anything in
+  # it untouched for 10 days. Spare Claude Code's session files and tmux's
+  # sockets (the tmux package excludes those itself, but a source build
+  # doesn't install that file).
+  - name: Keep session files in /tmp from being aged out
+    copy:
+      dest: /etc/tmpfiles.d/tmp-keep-sessions.conf
+      mode: "0644"
+      content: |
+        # Managed by ansible-personalpc (zfs.yml).
+        x /tmp/claude-*
+        x /tmp/tmux-*
