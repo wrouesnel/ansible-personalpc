@@ -55,6 +55,13 @@ network:
 #xrdp_source_build: true
 #xrdp_nvidia_bus_id: PCI:23:0:0
 
+# Notify when /dev/null etc. had to be repaired (devnode-heal.yml). Run by
+# /bin/sh as the user, with HEAL_TITLE, HEAL_MESSAGE and HEAL_PRIORITY set.
+#devnode_heal_notify_command: >-
+#  printf '%s' "$HEAL_MESSAGE" | curl -fsS -H "Title: $HEAL_TITLE"
+#  -H "Priority: $HEAL_PRIORITY" --data-binary @- https://ntfy.example.com/alerts
+#devnode_heal: false   # to turn the repair off
+
 # CA certificates BambuStudio should trust for printers (bambustudio feature),
 # e.g. a virtual printer's CA. Appended to Studio's bundled printer.cer.
 #bambustudio_printer_ca_certs:

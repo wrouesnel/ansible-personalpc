@@ -69,6 +69,15 @@ zfs_mount_cache_pools: []
 # Quota for the /tmp dataset zfs.yml creates on a ZFS root.
 zfs_tmp_quota: 150G
 
+# Repair /dev/null and the other basic device nodes if anything replaces or
+# deletes them (devnode-heal.yml). On every machine; repairs are logged to the
+# journal. devnode_heal_notify_command, if set, also notifies: it's run by
+# /bin/sh as devnode_heal_notify_user, with HEAL_TITLE, HEAL_MESSAGE and
+# HEAL_PRIORITY (ntfy-style 4, or 5 when a repair failed or keeps recurring).
+devnode_heal: true
+devnode_heal_notify_user: "{{ lookup('env', 'USER') }}"
+devnode_heal_notify_command: ""
+
 # BambuStudio (the bambustudio feature): the GitHub release AppImage from
 # bambulab/BambuStudio, extracted into bambustudio_dir. Upgrade by changing all
 # three of the version, asset name and its sha256 (the release API lists it).

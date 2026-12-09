@@ -1,0 +1,24 @@
+#!/bin/bash
+# devnode-heal-watch - start devnode-heal.service as soon as one of the nodes
+# it looks after is created, deleted, renamed or has its mode or owner changed.
+# Managed by ansible-personalpc (devnode-heal.yml).
+#
+# A systemd .path unit can't do this: PathChanged= on /dev also fires every
+# time any process closes /dev/null after writing to it, which on a busy
+# machine is constantly. inotifywait lets us leave out writes and closes.
+set -u
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+inotifywait -m -q -e create,delete,move,attrib --format '%f' /dev |
+while read -r name; do
+    case $name in
+    null|zero|full|random|urandom|tty|ptmx) ;;
+    *) continue ;;
+    esac
+    systemctl start --no-block devnode-heal.service
+    # Coalesce a burst of events into one run; a run that's already queued
+    # or running absorbs the rest.
+    sleep 0.2
+done
+# inotifywait exiting is a failure; systemd restarts the watcher.
+exit 1

@@ -1,0 +1,149 @@
+#!/bin/bash
+# devnode-heal - put back the basic device nodes in /dev if something
+# replaced or deleted them (e.g. a root process given /dev/null as a file to
+# write and then delete). Managed by ansible-personalpc (devnode-heal.yml).
+#
+# Takes no arguments; the nodes are fixed below. A node that isn't a character
+# device with the right major:minor is replaced with a fresh one - whatever is
+# there is never followed or opened. It runs from devnode-heal-watch.service
+# (when one of the nodes changes) and devnode-heal.timer (every minute), and
+# is silent when nothing needs fixing.
+#
+# Nothing here may touch /dev/null: it may be the thing that's broken.
+set -u
+umask 022
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+#     name    major minor mode group
+NODES=(
+    "null     1     3     666  root"
+    "zero     1     5     666  root"
+    "full     1     7     666  root"
+    "random   1     8     666  root"
+    "urandom  1     9     666  root"
+    "tty      5     0     666  tty"
+    "ptmx     5     2     666  tty"
+)
+
+STATE_DIR=/run/devnode-heal
+# Repairs within this many seconds count towards escalating the notification.
+ESCALATE_WINDOW=600
+ESCALATE_COUNT=3
+NOTIFY_USER={{ devnode_heal_notify_user | quote }}
+NOTIFY_COMMAND={{ (devnode_heal_notify_command | default('', true)) | quote }}
+{% raw %}
+
+# Under systemd stderr goes to the journal; run by hand, log there too.
+log() {
+    echo "devnode-heal: $2" >&2
+    if [ -z "${INVOCATION_ID:-}" ]; then
+        logger -t devnode-heal -p "daemon.$1" -- "$2"
+    fi
+}
+
+fixed=()
+failed=()
+
+for entry in "${NODES[@]}"; do
+    read -r name major minor mode group <<<"$entry"
+    node=/dev/$name
+    want="character special file $(printf '%x:%x' "$major" "$minor")"
+    have=$(stat -c '%F %t:%T' -- "$node" 2>&1)
+
+    if [ "$have" != "$want" ]; then
+        what=$(stat -c '%F' -- "$node" 2>&1) || what=missing
+        tmp=/dev/.devnode-heal.$name.$$
+        rm -f -- "$tmp"
+        if ! mknod -m "0$mode" -- "$tmp" c "$major" "$minor" ||
+           ! chown "root:$group" -- "$tmp"; then
+            rm -f -- "$tmp"
+            failed+=("$node (mknod failed)")
+            continue
+        fi
+        # rename() replaces a file, device or symlink without following it,
+        # but not a directory.
+        if [ -d "$node" ] && [ ! -L "$node" ]; then
+            rm -rf --one-file-system -- "$node"
+        fi
+        if mv -fT -- "$tmp" "$node"; then
+            fixed+=("$node (was: $what)")
+        else
+            rm -f -- "$tmp"
+            failed+=("$node (couldn't replace: $what)")
+        fi
+        continue
+    fi
+
+    perms=$(stat -c '%a %U:%G' -- "$node")
+    if [ "$perms" != "$mode root:$group" ]; then
+        if chmod "$mode" -- "$node" && chown "root:$group" -- "$node"; then
+            fixed+=("$node (mode/owner was $perms)")
+        else
+            failed+=("$node (couldn't fix mode/owner $perms)")
+        fi
+    fi
+done
+
+# If the watcher gave up (its restart limit), start it again.
+if [ -n "${INVOCATION_ID:-}" ] && systemctl -q is-failed devnode-heal-watch.service; then
+    systemctl reset-failed devnode-heal-watch.service
+    systemctl start devnode-heal-watch.service
+    log notice "restarted devnode-heal-watch.service after it failed"
+fi
+
+[ ${#fixed[@]} -eq 0 ] && [ ${#failed[@]} -eq 0 ] && exit 0
+
+for f in "${fixed[@]}"; do log warning "repaired $f"; done
+for f in "${failed[@]}"; do log err "FAILED to repair $f"; done
+
+# Count recent repair runs, to escalate if something keeps breaking /dev.
+mkdir -p "$STATE_DIR"
+now=$(date +%s)
+recent=0
+if [ -f "$STATE_DIR/history" ]; then
+    while read -r t; do
+        [ $((now - t)) -le $ESCALATE_WINDOW ] && recent=$((recent + 1))
+    done <"$STATE_DIR/history"
+fi
+{ tail -n 50 "$STATE_DIR/history" 2>&1 | grep -E '^[0-9]+$'; echo "$now"; } >"$STATE_DIR/history.new"
+mv -f "$STATE_DIR/history.new" "$STATE_DIR/history"
+recent=$((recent + 1))
+
+title="$(hostname): repaired /dev"
+priority=4
+if [ ${#failed[@]} -gt 0 ]; then
+    title="$(hostname): /dev repair FAILED"
+    priority=5
+fi
+if [ $recent -ge $ESCALATE_COUNT ]; then
+    title="$title (${recent}x in $((ESCALATE_WINDOW / 60)) min)"
+    priority=5
+fi
+message=$(printf '%s\n' "${fixed[@]/#/repaired }" "${failed[@]/#/FAILED }" | grep -v '^$')
+message="$message
+Something is replacing device nodes in /dev - look for a root process using them as files."
+log notice "$title"
+
+# Notify each repair until it escalates, then at most once per window - a
+# repair that keeps failing would otherwise notify on every timer run.
+last_notify=$(cat "$STATE_DIR/last-notify" 2>&1) || last_notify=0
+case $last_notify in ''|*[!0-9]*) last_notify=0 ;; esac
+if [ $recent -gt $ESCALATE_COUNT ] && [ $((now - last_notify)) -lt $ESCALATE_WINDOW ]; then
+    exit 0
+fi
+echo "$now" >"$STATE_DIR/last-notify"
+
+if [ -n "$NOTIFY_COMMAND" ] && [ -n "$NOTIFY_USER" ]; then
+    uid=$(id -u "$NOTIFY_USER") || exit 1
+    # The repairs are done by now; the timeout stops a hung notifier holding
+    # the service up. (Not in the background: systemd would kill it when
+    # this oneshot exits.)
+    timeout 30 runuser -u "$NOTIFY_USER" -- env \
+        HOME="$(getent passwd "$NOTIFY_USER" | cut -d: -f6)" \
+        XDG_RUNTIME_DIR="/run/user/$uid" \
+        HEAL_TITLE="$title" HEAL_MESSAGE="$message" HEAL_PRIORITY="$priority" \
+        /bin/sh -c "$NOTIFY_COMMAND" >"$STATE_DIR/notify.log" 2>&1 ||
+        log warning "notify command failed (see $STATE_DIR/notify.log)"
+fi
+exit 0
+{% endraw %}

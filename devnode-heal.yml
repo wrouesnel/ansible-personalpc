@@ -1,0 +1,146 @@
+---
+# Self-repair for the basic device nodes in /dev (/dev/null, zero, full,
+# random, urandom, tty, ptmx): if anything replaces or deletes one, it's put
+# back within a second (devnode-heal-watch.service, which watches them with
+# inotify) or a minute (devnode-heal.timer). Every machine logs repairs to the journal; with
+# devnode_heal_notify_command set, the user is notified too. Skipped in
+# containers, which have their own /dev. Turn off with devnode_heal: false.
+- hosts: localhost
+  connection: local
+  become: true
+  vars:
+    devnode_heal_units:
+    - devnode-heal.service
+    - devnode-heal-watch.service
+    - devnode-heal.timer
+  tasks:
+  - name: Install the device node repair
+    when: devnode_heal | bool
+    block:
+    - name: inotify-tools for the watcher
+      apt:
+        name: inotify-tools
+        state: present
+
+    - name: Repair script
+      template:
+        src: "{{ files_dir }}/usr/local/sbin/devnode-heal.j2"
+        dest: /usr/local/sbin/devnode-heal
+        mode: "0755"
+
+    # StandardInput=data: systemd would otherwise open /dev/null for stdin,
+    # and fail to start the repair when /dev/null is what's missing.
+    - name: Repair service
+      copy:
+        dest: /etc/systemd/system/devnode-heal.service
+        mode: "0644"
+        content: |
+          # Managed by ansible-personalpc (devnode-heal.yml).
+          [Unit]
+          Description=Repair damaged device nodes in /dev
+          ConditionVirtualization=!container
+          # Cheap, and must run whenever asked; the watcher coalesces bursts.
+          StartLimitIntervalSec=0
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/devnode-heal
+          StandardInput=data
+          StandardInputText=devnode-heal
+          StandardOutput=journal
+          StandardError=journal
+      notify: reload systemd
+
+    - name: Watcher script
+      copy:
+        src: "{{ files_dir }}/usr/local/sbin/devnode-heal-watch"
+        dest: /usr/local/sbin/devnode-heal-watch
+        mode: "0755"
+      notify: restart devnode-heal-watch
+
+    # Not a .path unit: PathChanged=/dev also fires whenever anything closes
+    # /dev/null after writing, which on a busy machine is constantly.
+    - name: Watch the nodes
+      copy:
+        dest: /etc/systemd/system/devnode-heal-watch.service
+        mode: "0644"
+        content: |
+          # Managed by ansible-personalpc (devnode-heal.yml).
+          [Unit]
+          Description=Watch /dev for damaged device nodes
+          ConditionVirtualization=!container
+
+          [Service]
+          ExecStart=/usr/local/sbin/devnode-heal-watch
+          Restart=always
+          RestartSec=2s
+          StandardInput=data
+          StandardInputText=devnode-heal-watch
+          StandardOutput=journal
+          StandardError=journal
+
+          [Install]
+          WantedBy=multi-user.target
+      notify:
+      - reload systemd
+      - restart devnode-heal-watch
+
+    - name: Check /dev every minute too
+      copy:
+        dest: /etc/systemd/system/devnode-heal.timer
+        mode: "0644"
+        content: |
+          # Managed by ansible-personalpc (devnode-heal.yml).
+          [Unit]
+          Description=Check /dev for damaged device nodes every minute
+          ConditionVirtualization=!container
+
+          [Timer]
+          OnBootSec=1min
+          OnUnitInactiveSec=1min
+          AccuracySec=5s
+          Unit=devnode-heal.service
+
+          [Install]
+          WantedBy=timers.target
+      notify: reload systemd
+
+    - meta: flush_handlers
+
+    - name: Start watching
+      systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+      - devnode-heal-watch.service
+      - devnode-heal.timer
+
+  - name: Remove the device node repair
+    when: not devnode_heal | bool
+    block:
+    - name: Stop it
+      systemd:
+        name: "{{ item }}"
+        enabled: false
+        state: stopped
+      loop: "{{ devnode_heal_units }}"
+      failed_when: false
+
+    - name: Remove its files
+      file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ ['/usr/local/sbin/devnode-heal', '/usr/local/sbin/devnode-heal-watch'] + devnode_heal_units | map('regex_replace', '^', '/etc/systemd/system/') | list }}"
+      notify: reload systemd
+
+  handlers:
+  - name: reload systemd
+    systemd:
+      daemon_reload: true
+
+  - name: restart devnode-heal-watch
+    systemd:
+      name: devnode-heal-watch.service
+      state: restarted
+    when: devnode_heal | bool
