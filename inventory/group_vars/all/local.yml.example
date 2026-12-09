@@ -55,6 +55,10 @@ network:
 #xrdp_source_build: true
 #xrdp_nvidia_bus_id: PCI:23:0:0
 
+# Automatic ZFS snapshots (sanoid) of the root pool's ROOT and USERDATA trees:
+# hourly for 48 hours, daily for 14 days (zfs_snapshot_* in defaults.yml).
+#zfs_snapshots: true
+
 # Notify when /dev/null etc. had to be repaired (devnode-heal.yml). Run by
 # /bin/sh as the user, with HEAL_TITLE, HEAL_MESSAGE and HEAL_PRIORITY set.
 #devnode_heal_notify_command: >-

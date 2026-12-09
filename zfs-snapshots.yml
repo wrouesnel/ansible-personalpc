@@ -1,0 +1,87 @@
+---
+# Automatic ZFS snapshots with sanoid, so mistakes in the home directory or
+# the system can be undone. Off unless zfs_snapshots is set (local.yml).
+#
+# Snapshots zfs_snapshot_datasets - each relative to the root pool (the pool
+# holding /), with all of its children - and nothing else: there's no catch-all
+# template, so datasets like <pool>/tmp or VM image stores stay out. Names are
+# sanoid's: <dataset>@autosnap_<YYYY-MM-DD_HH:MM:SS>_hourly (or _daily).
+# sanoid.timer (from the package) takes and prunes them every 15 minutes.
+- hosts: localhost
+  connection: local
+  become: true
+  tasks:
+  - name: Snapshot ZFS datasets with sanoid
+    when: zfs_snapshots | bool
+    block:
+    - name: Find the root pool and its datasets
+      shell: |
+        set -o pipefail
+        zfs list -H -t filesystem -o name,mountpoint \
+          | awk '$2 == "/" { split($1, p, "/"); print p[1] }' | head -n1
+        zfs list -H -t filesystem -o name
+      args:
+        executable: /bin/bash
+      register: zfs_snapshot_probe
+      changed_when: false
+      check_mode: false
+
+    - set_fact:
+        zfs_snapshot_targets: >-
+          {{ zfs_snapshot_datasets
+             | map('regex_replace', '^', zfs_snapshot_probe.stdout_lines[0] ~ '/')
+             | select('in', zfs_snapshot_probe.stdout_lines[1:])
+             | list }}
+
+    - name: Check there's something to snapshot
+      assert:
+        that: zfs_snapshot_targets | length > 0
+        fail_msg: >-
+          None of zfs_snapshot_datasets ({{ zfs_snapshot_datasets | join(', ') }})
+          exists under the root pool.
+
+    - name: Install sanoid
+      apt:
+        name: sanoid
+        state: present
+
+    - name: sanoid's config directory
+      file:
+        path: /etc/sanoid
+        state: directory
+        mode: "0755"
+
+    - name: sanoid's config
+      copy:
+        dest: /etc/sanoid/sanoid.conf
+        mode: "0644"
+        content: |
+          # Managed by ansible-personalpc (zfs-snapshots.yml).
+          {% for ds in zfs_snapshot_targets %}
+          [{{ ds }}]
+          	use_template = ansible
+          	recursive = yes
+
+          {% endfor %}
+          [template_ansible]
+          	frequently = 0
+          	hourly = {{ zfs_snapshot_hourly }}
+          	daily = {{ zfs_snapshot_daily }}
+          	monthly = 0
+          	yearly = 0
+          	autosnap = yes
+          	autoprune = yes
+
+    - name: Take and prune snapshots on sanoid's timer
+      systemd:
+        name: sanoid.timer
+        enabled: true
+        state: started
+
+  - name: Stop taking snapshots
+    when: not zfs_snapshots | bool
+    systemd:
+      name: sanoid.timer
+      enabled: false
+      state: stopped
+    failed_when: false

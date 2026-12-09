@@ -69,6 +69,14 @@ zfs_mount_cache_pools: []
 # Quota for the /tmp dataset zfs.yml creates on a ZFS root.
 zfs_tmp_quota: 150G
 
+# Automatic ZFS snapshots with sanoid (zfs-snapshots.yml), off unless set in
+# local.yml. Datasets are relative to the root pool and include their
+# children; the defaults are Ubuntu's ZFS-on-root system and home trees.
+zfs_snapshots: false
+zfs_snapshot_datasets: [ROOT, USERDATA]
+zfs_snapshot_hourly: 48
+zfs_snapshot_daily: 14
+
 # Repair /dev/null and the other basic device nodes if anything replaces or
 # deletes them (devnode-heal.yml). On every machine; repairs are logged to the
 # journal. devnode_heal_notify_command, if set, also notifies: it's run by
