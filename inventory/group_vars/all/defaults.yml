@@ -71,6 +71,14 @@ zfs_tmp_quota: 150G
 # On a ZFS root, give /var/lib/libvirt/images its own dataset
 # (<root pool>/libvirt-images, not snapshotted) while it's still empty.
 zfs_libvirt_images_dataset: true
+# Space held back in an unmounted <root pool>/reserved dataset, so a pool
+# that fills up can be recovered (zfs set refreservation=none <pool>/reserved).
+# ~ to not create one.
+zfs_reserved_size: 20G
+# Alert through host-alert when a pool passes these percentages (priority 4,
+# then 5), at most once an hour per pool.
+zfs_capacity_warn: 85
+zfs_capacity_critical: 95
 
 # Automatic ZFS snapshots with sanoid (zfs-snapshots.yml), off unless set in
 # local.yml. Datasets are relative to the root pool and include their

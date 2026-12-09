@@ -157,6 +157,97 @@
         enabled: true
         state: started
 
+    # Space held back so a full pool can be recovered: ZFS needs free space
+    # even to delete. Out of space? sudo zfs set refreservation=none
+    # <pool>/reserved, delete things, then set it back (this playbook does,
+    # once there's room). The command is also on the dataset, as the
+    # ansible-personalpc:recovery property, and in the capacity alerts.
+    - name: Check the root pool's emergency reservation
+      command: zfs get -H -o value refreservation {{ (zfs_root_pool ~ '/reserved') | quote }}
+      register: zfs_reserved
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: zfs_root_pool | length > 0 and zfs_reserved_size is not none
+
+    - name: Create the emergency reservation
+      command:
+        argv:
+        - zfs
+        - create
+        - -o
+        - canmount=off
+        - -o
+        - mountpoint=none
+        - -o
+        - "refreservation={{ zfs_reserved_size }}"
+        - -o
+        - com.sun:auto-snapshot=false
+        - -o
+        - "ansible-personalpc:recovery=out of space? sudo zfs set refreservation=none {{ zfs_root_pool }}/reserved, delete things, then set it back to {{ zfs_reserved_size }}"
+        - "{{ zfs_root_pool }}/reserved"
+      when:
+      - zfs_reserved is not skipped
+      - zfs_reserved.rc != 0
+
+    - name: Hold the emergency reservation again
+      command: zfs set refreservation={{ zfs_reserved_size | quote }} {{ (zfs_root_pool ~ '/reserved') | quote }}
+      register: zfs_reserved_restore
+      failed_when: false
+      when:
+      - zfs_reserved is not skipped
+      - zfs_reserved.rc == 0
+      - zfs_reserved.stdout | trim | upper != zfs_reserved_size | string | upper
+
+    - name: Warn that the emergency reservation couldn't be restored
+      debug:
+        msg: "Couldn't set {{ zfs_root_pool }}/reserved back to {{ zfs_reserved_size }}: {{ zfs_reserved_restore.stderr | default('') }}"
+      when: zfs_reserved_restore is not skipped and zfs_reserved_restore.rc | default(0) != 0
+
+    - name: Pool capacity check
+      copy:
+        src: "{{ files_dir }}/usr/local/sbin/zpool-capacity-check"
+        dest: /usr/local/sbin/zpool-capacity-check
+        mode: "0755"
+
+    - name: Pool capacity check units
+      copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+      - name: zpool-capacity-check.service
+        content: |
+          # Managed by ansible-personalpc (zfs.yml).
+          [Unit]
+          Description=Alert when a ZFS pool fills up (out of space: zfs set refreservation=none <pool>/reserved)
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/zpool-capacity-check {{ zfs_capacity_warn }} {{ zfs_capacity_critical }}
+      - name: zpool-capacity-check.timer
+        content: |
+          # Managed by ansible-personalpc (zfs.yml).
+          [Unit]
+          Description=Check ZFS pool capacity every 10 minutes
+
+          [Timer]
+          OnBootSec=2min
+          OnUnitActiveSec=10min
+
+          [Install]
+          WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+      register: zfs_capacity_units
+
+    - name: Run the capacity check every 10 minutes
+      systemd:
+        name: zpool-capacity-check.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ zfs_capacity_units is changed }}"
+
   # zfs-mount-generator names a /tmp dataset's unit tmp.mount too, and a mask
   # would hide it (the dataset would then mount late, from zfs-mount), so only
   # mask Ubuntu's tmpfs unit when there's no /tmp dataset. Applies at boot.

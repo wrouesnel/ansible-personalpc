@@ -1,0 +1,52 @@
+#!/bin/bash
+# zpool-capacity-check - alert (through host-alert) when a ZFS pool fills up.
+# Managed by ansible-personalpc (zfs.yml); run every 10 minutes by
+# zpool-capacity-check.timer.
+#
+#   zpool-capacity-check [warn-percent] [critical-percent]   (default 85 95)
+#
+# Past warn: priority 4; past critical: priority 5. Each pool alerts at most
+# once an hour, sooner if it crosses into a higher level.
+#
+# Out of space? If the pool has a <pool>/reserved dataset, its reservation is
+# space held back for this: free it with
+#     sudo zfs set refreservation=none <pool>/reserved
+# delete what's filling the pool, then hold it again with
+#     sudo zfs set refreservation=20G <pool>/reserved
+set -u
+warn=${1:-85}
+crit=${2:-95}
+state=/run/zpool-capacity-check
+mkdir -p "$state"
+now=$(date +%s)
+
+zpool list -H -o name,capacity | while read -r pool cap; do
+    cap=${cap%\%}
+    level=0
+    [ "$cap" -ge "$warn" ] && level=1
+    [ "$cap" -ge "$crit" ] && level=2
+    f=$state/$pool
+    if [ $level = 0 ]; then
+        rm -f "$f"
+        continue
+    fi
+    last_level=0 last_time=0
+    [ -f "$f" ] && read -r last_level last_time <"$f"
+    if [ $level -le "$last_level" ] && [ $((now - last_time)) -lt 3600 ]; then
+        continue
+    fi
+    echo "$level $now" >"$f"
+
+    msg="ZFS pool $pool is ${cap}% full."
+    reserved=$(zfs get -H -o value refreservation "$pool/reserved" 2>&1) &&
+        if [ "$reserved" = none ]; then
+            msg="$msg Its emergency reservation ($pool/reserved) is already released."
+        else
+            msg="$msg $reserved is held back in $pool/reserved: if it fills up, free that with
+  sudo zfs set refreservation=none $pool/reserved
+then delete what's filling it, and hold it again with
+  sudo zfs set refreservation=$reserved $pool/reserved"
+        fi
+    host-alert "$(hostname): ZFS pool $pool is ${cap}% full" $((level + 3)) "$msg" ||
+        echo "zpool-capacity-check: host-alert failed" >&2
+done
