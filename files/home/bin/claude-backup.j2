@@ -31,6 +31,7 @@ for p in "${PATHS[@]}"; do
 done
 
 echo "claude-backup: $CLAUDE_BACKUP_SNAPSHOT"
-exec "${ENV_WRAPPER[@]}" restic "${OPTIONS[@]}" backup \
+# Ubuntu's restic, from claude-backup.yml, not whatever is first on PATH.
+exec "${ENV_WRAPPER[@]}" /usr/bin/restic "${OPTIONS[@]}" backup \
     --host "$(hostname)" --tag "${CLAUDE_BACKUP_SNAPSHOT#*@}" --skip-if-unchanged \
     "${EXCLUDES[@]}" "$@" -- "${present[@]}"

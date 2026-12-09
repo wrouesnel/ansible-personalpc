@@ -27,6 +27,22 @@
   - name: Back up Claude Code's files
     when: claude_backup_repository | length > 0
     block:
+    # Ubuntu's is 0.17 or newer (for --skip-if-unchanged) from 24.10 on.
+    - name: restic
+      become: true
+      apt:
+        name: restic
+        state: present
+
+    - name: Check restic is new enough
+      command: /usr/bin/restic version
+      register: claude_backup_restic_version
+      changed_when: false
+      check_mode: false
+      failed_when: >-
+        claude_backup_restic_version.rc != 0 or
+        (claude_backup_restic_version.stdout.split()[1] is version('0.17', '<'))
+
     - name: Backup script
       template:
         src: "{{ files_dir }}/home/bin/claude-backup.j2"
