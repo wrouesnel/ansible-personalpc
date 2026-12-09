@@ -1,0 +1,37 @@
+#!/bin/bash
+# host-alert - tell the user something is wrong with this machine.
+# Managed by ansible-personalpc (host-alert.yml).
+#
+#   host-alert <title> <priority 1-5> [message | -]
+#
+# Always logs to the journal. If the machine has an alert command
+# (host_alert_command in local.yml), also runs it with /bin/sh as the alert
+# user (from root, via runuser), with ALERT_TITLE, ALERT_MESSAGE and
+# ALERT_PRIORITY (ntfy-style: 3 default, 4 high, 5 urgent) set. Exits 0
+# unless that command fails; never waits more than 30 seconds for it.
+set -u
+ALERT_USER={{ host_alert_user | quote }}
+ALERT_COMMAND={{ (host_alert_command | default('', true)) | quote }}
+
+if [ $# -lt 2 ]; then
+    sed -n '2,13p' "$0" >&2
+    exit 2
+fi
+title=$1 priority=$2 message=${3:-}
+[ "$message" = - ] && message=$(cat)
+
+logger -t host-alert -p "user.$([ "$priority" -ge 5 ] && echo crit || echo warning)" -- \
+    "$title${message:+: $message}"
+
+[ -n "$ALERT_COMMAND" ] || exit 0
+
+if [ "$(id -u)" = 0 ] && [ -n "$ALERT_USER" ] && [ "$ALERT_USER" != root ]; then
+    uid=$(id -u "$ALERT_USER") || exit 1
+    exec timeout 30 runuser -u "$ALERT_USER" -- env \
+        HOME="$(getent passwd "$ALERT_USER" | cut -d: -f6)" \
+        XDG_RUNTIME_DIR="/run/user/$uid" \
+        ALERT_TITLE="$title" ALERT_MESSAGE="$message" ALERT_PRIORITY="$priority" \
+        /bin/sh -c "$ALERT_COMMAND"
+fi
+ALERT_TITLE="$title" ALERT_MESSAGE="$message" ALERT_PRIORITY="$priority" \
+    exec timeout 30 /bin/sh -c "$ALERT_COMMAND"

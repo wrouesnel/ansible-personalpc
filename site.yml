@@ -38,6 +38,7 @@
     when: "'desktop' in machine_features"
 
 - import_playbook: config.yml
+- import_playbook: host-alert.yml
 - import_playbook: devnode-heal.yml
 - import_playbook: sudo.yml
   when: passwordless_sudo | bool

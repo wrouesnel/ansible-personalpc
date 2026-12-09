@@ -59,12 +59,13 @@ network:
 # hourly for 48 hours, daily for 14 days (zfs_snapshot_* in defaults.yml).
 #zfs_snapshots: true
 
-# Notify when /dev/null etc. had to be repaired (devnode-heal.yml). Run by
-# /bin/sh as the user, with HEAL_TITLE, HEAL_MESSAGE and HEAL_PRIORITY set.
-#devnode_heal_notify_command: >-
-#  printf '%s' "$HEAL_MESSAGE" | curl -fsS -H "Title: $HEAL_TITLE"
-#  -H "Priority: $HEAL_PRIORITY" --data-binary @- https://ntfy.example.com/alerts
-#devnode_heal: false   # to turn the repair off
+# Notify the user of problems the machine finds itself (repaired /dev nodes,
+# a filling ZFS pool...). Run by /bin/sh as the user, with ALERT_TITLE,
+# ALERT_MESSAGE and ALERT_PRIORITY set.
+#host_alert_command: >-
+#  printf '%s' "$ALERT_MESSAGE" | curl -fsS -H "Title: $ALERT_TITLE"
+#  -H "Priority: $ALERT_PRIORITY" --data-binary @- https://ntfy.example.com/alerts
+#devnode_heal: false   # to turn off the /dev node repair
 
 # CA certificates BambuStudio should trust for printers (bambustudio feature),
 # e.g. a virtual printer's CA. Appended to Studio's bundled printer.cer.

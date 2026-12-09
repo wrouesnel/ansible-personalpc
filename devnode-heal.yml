@@ -2,9 +2,10 @@
 # Self-repair for the basic device nodes in /dev (/dev/null, zero, full,
 # random, urandom, tty, ptmx): if anything replaces or deletes one, it's put
 # back within a second (devnode-heal-watch.service, which watches them with
-# inotify) or a minute (devnode-heal.timer). Every machine logs repairs to the journal; with
-# devnode_heal_notify_command set, the user is notified too. Skipped in
-# containers, which have their own /dev. Turn off with devnode_heal: false.
+# inotify) or a minute (devnode-heal.timer). Repairs are logged to the
+# journal and reported through host-alert (host-alert.yml), which notifies the
+# user if the machine has a host_alert_command. Skipped in containers, which
+# have their own /dev. Turn off with devnode_heal: false.
 - hosts: localhost
   connection: local
   become: true
@@ -23,8 +24,8 @@
         state: present
 
     - name: Repair script
-      template:
-        src: "{{ files_dir }}/usr/local/sbin/devnode-heal.j2"
+      copy:
+        src: "{{ files_dir }}/usr/local/sbin/devnode-heal"
         dest: /usr/local/sbin/devnode-heal
         mode: "0755"
 

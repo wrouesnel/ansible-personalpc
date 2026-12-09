@@ -29,9 +29,6 @@ STATE_DIR=/run/devnode-heal
 # Repairs within this many seconds count towards escalating the notification.
 ESCALATE_WINDOW=600
 ESCALATE_COUNT=3
-NOTIFY_USER={{ devnode_heal_notify_user | quote }}
-NOTIFY_COMMAND={{ (devnode_heal_notify_command | default('', true)) | quote }}
-{% raw %}
 
 # Under systemd stderr goes to the journal; run by hand, log there too.
 log() {
@@ -133,17 +130,11 @@ if [ $recent -gt $ESCALATE_COUNT ] && [ $((now - last_notify)) -lt $ESCALATE_WIN
 fi
 echo "$now" >"$STATE_DIR/last-notify"
 
-if [ -n "$NOTIFY_COMMAND" ] && [ -n "$NOTIFY_USER" ]; then
-    uid=$(id -u "$NOTIFY_USER") || exit 1
-    # The repairs are done by now; the timeout stops a hung notifier holding
-    # the service up. (Not in the background: systemd would kill it when
-    # this oneshot exits.)
-    timeout 30 runuser -u "$NOTIFY_USER" -- env \
-        HOME="$(getent passwd "$NOTIFY_USER" | cut -d: -f6)" \
-        XDG_RUNTIME_DIR="/run/user/$uid" \
-        HEAL_TITLE="$title" HEAL_MESSAGE="$message" HEAL_PRIORITY="$priority" \
-        /bin/sh -c "$NOTIFY_COMMAND" >"$STATE_DIR/notify.log" 2>&1 ||
-        log warning "notify command failed (see $STATE_DIR/notify.log)"
+# The repairs are done by now; host-alert's timeout stops a hung notifier
+# holding the service up. (Not in the background: systemd would kill it when
+# this oneshot exits.)
+if [ -x /usr/local/bin/host-alert ]; then
+    /usr/local/bin/host-alert "$title" "$priority" "$message" >"$STATE_DIR/notify.log" 2>&1 ||
+        log warning "host-alert failed (see $STATE_DIR/notify.log)"
 fi
 exit 0
-{% endraw %}

@@ -1,0 +1,14 @@
+---
+# host-alert: one way for the machine's own checks (devnode-heal, the pool
+# capacity check, the coordinator's watcher) to tell the user something is
+# wrong. Always logs to the journal; host_alert_command (local.yml) adds a
+# real notification. On every machine.
+- hosts: localhost
+  connection: local
+  become: true
+  tasks:
+  - name: host-alert
+    template:
+      src: "{{ files_dir }}/usr/local/bin/host-alert.j2"
+      dest: /usr/local/bin/host-alert
+      mode: "0755"
