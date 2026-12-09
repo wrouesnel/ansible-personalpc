@@ -68,6 +68,9 @@ zfs_mount_cache_pools: []
 
 # Quota for the /tmp dataset zfs.yml creates on a ZFS root.
 zfs_tmp_quota: 150G
+# On a ZFS root, give /var/lib/libvirt/images its own dataset
+# (<root pool>/libvirt-images, not snapshotted) while it's still empty.
+zfs_libvirt_images_dataset: true
 
 # Automatic ZFS snapshots with sanoid (zfs-snapshots.yml), off unless set in
 # local.yml. Datasets are relative to the root pool and include their

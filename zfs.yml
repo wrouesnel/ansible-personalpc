@@ -14,6 +14,9 @@
 # /tmp is ephemeral disk, not RAM. On a ZFS root it gets a dataset of its own
 # (<root pool>/tmp, created if no dataset is mounted at /tmp); elsewhere it's
 # a directory on /, with Ubuntu's tmpfs tmp.mount masked.
+#
+# libvirt's /var/lib/libvirt/images likewise gets <root pool>/libvirt-images
+# on a ZFS root (zfs_libvirt_images_dataset), if it's still empty.
 - hosts: localhost
   connection: local
   become: true
@@ -43,7 +46,8 @@
         set -o pipefail
         zfs list -H -t filesystem -o name,mountpoint \
           | awk '$2 == "/" { split($1, p, "/"); print "root " p[1] }
-                 $2 == "/tmp" { print "tmp " $1 }'
+                 $2 == "/tmp" { print "tmp " $1 }
+                 $2 == "/var/lib/libvirt/images" { print "images " $1 }'
       args:
         executable: /bin/bash
       register: zfs_tmp_probe
@@ -53,6 +57,7 @@
     - set_fact:
         zfs_root_pool: "{{ zfs_tmp_probe.stdout_lines | select('match', '^root ') | map('regex_replace', '^root ', '') | first | default('') }}"
         zfs_tmp_dataset: "{{ zfs_tmp_probe.stdout_lines | select('match', '^tmp ') | map('regex_replace', '^tmp ', '') | first | default('') }}"
+        zfs_images_dataset: "{{ zfs_tmp_probe.stdout_lines | select('match', '^images ') | map('regex_replace', '^images ', '') | first | default('') }}"
 
     # Created unmounted (-u): mounting over a live /tmp would hide what's in
     # it, such as tmux sockets. It mounts at the next boot. The mode is set
@@ -77,6 +82,44 @@
       - zfs_root_pool | length > 0
       - zfs_tmp_dataset | length == 0
       register: zfs_tmp_created
+
+    # libvirt's image pool gets its own dataset: no snapshots of multi-GB
+    # disk images, and a recordsize suited to them. Created only while the
+    # directory is empty or missing; existing images are never moved here -
+    # that needs the VMs shut down (see the warning).
+    - name: Check libvirt's image directory
+      find:
+        paths: /var/lib/libvirt/images
+        file_type: any
+        hidden: true
+      register: zfs_images_existing
+      when:
+      - zfs_libvirt_images_dataset | bool
+      - zfs_root_pool | length > 0
+      - zfs_images_dataset | length == 0
+
+    - name: Create a dataset for libvirt's images
+      shell: |
+        set -eu
+        zfs create -o mountpoint=/var/lib/libvirt/images -o recordsize=64K \
+          -o atime=off -o com.sun:auto-snapshot=false \
+          {{ (zfs_root_pool ~ '/libvirt-images') | quote }}
+        chmod 0711 /var/lib/libvirt/images
+      when:
+      - zfs_images_existing is not skipped
+      - zfs_images_existing.matched == 0
+
+    - name: Warn that libvirt's images aren't on their own dataset
+      debug:
+        msg: >-
+          /var/lib/libvirt/images already holds {{ zfs_images_existing.matched }}
+          files, so it wasn't made a dataset. With every system VM shut off,
+          create {{ zfs_root_pool }}/libvirt-images unmounted (zfs create -u,
+          same properties as this playbook), copy the images in (rsync -aHAX
+          --sparse), swap the directory out, zfs mount it and refresh the pool.
+      when:
+      - zfs_images_existing is not skipped
+      - zfs_images_existing.matched > 0
 
     - name: Ensure the zfs-list cache directory exists
       file:
