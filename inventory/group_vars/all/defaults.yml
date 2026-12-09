@@ -100,6 +100,10 @@ host_alert_user: "{{ lookup('env', 'USER') }}"
 # deletes them (devnode-heal.yml). On every machine.
 devnode_heal: true
 
+# Keep SSH logins working under memory pressure: memory reservations for sshd
+# and logind, and earlyoom (oom-hardening.yml). On every machine.
+oom_hardening: true
+
 # BambuStudio (the bambustudio feature): the GitHub release AppImage from
 # bambulab/BambuStudio, extracted into bambustudio_dir. Upgrade by changing all
 # three of the version, asset name and its sha256 (the release API lists it).

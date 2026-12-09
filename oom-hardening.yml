@@ -1,0 +1,90 @@
+---
+# Keep SSH logins working when the machine runs out of memory. On every
+# machine (oom_hardening: false to skip).
+#
+# - ssh.service: reserve memory (MemoryMin) so sshd isn't paged out under
+#   pressure, and keep the unit running if the kernel kills one of its
+#   processes (OOMPolicy=continue). sshd already makes its listener immune to
+#   the OOM killer (-1000) and gives login shells the normal score, so the
+#   score is left alone: setting it in the unit would make every login shell
+#   immune too.
+# - system.slice: memory reservations only count if every parent slice has
+#   one, so it gets enough to cover ssh.service and systemd-logind.
+# - systemd-logind: logins need it, so it gets a reservation and -900.
+#   dbus-daemon already runs at -900.
+# - earlyoom: kills the largest process when available memory and free swap
+#   both run low, before the kernel starts thrashing. It never picks sshd,
+#   logind, dbus, journald, systemd or the tmux server, and it honours
+#   oom_score_adj.
+#
+# Applying it only reloads systemd; nothing is restarted except earlyoom when
+# its settings change.
+- hosts: localhost
+  connection: local
+  become: true
+  tasks:
+  - name: Harden SSH against running out of memory
+    when: oom_hardening | bool
+    block:
+    - name: Memory reservations and OOM settings
+      copy:
+        dest: "/etc/systemd/system/{{ item.unit }}.d/50-oom-hardening.conf"
+        mode: "0644"
+        content: "# Managed by ansible-personalpc (oom-hardening.yml).\n{{ item.conf }}"
+      loop:
+      - unit: ssh.service
+        conf: |
+          [Service]
+          MemoryMin=256M
+          OOMPolicy=continue
+          ManagedOOMPreference=omit
+      - unit: systemd-logind.service
+        conf: |
+          [Service]
+          MemoryMin=64M
+          OOMScoreAdjust=-900
+          ManagedOOMPreference=omit
+      - unit: system.slice
+        conf: |
+          [Slice]
+          MemoryMin=512M
+      loop_control:
+        label: "{{ item.unit }}"
+      register: oom_dropins
+
+    # A reload applies the cgroup settings to the running units.
+    - name: Apply them
+      systemd:
+        daemon_reload: true
+      when: oom_dropins is changed
+
+    # OOMScoreAdjust only applies when logind next starts; set the running one.
+    - name: Protect the running systemd-logind
+      shell: |
+        pid=$(systemctl show -p MainPID --value systemd-logind)
+        [ "$pid" != 0 ] || exit 0
+        [ "$(cat /proc/$pid/oom_score_adj)" = -900 ] && exit 0
+        choom -p "$pid" -n -900 >/dev/null && echo changed
+      register: oom_logind
+      changed_when: "'changed' in oom_logind.stdout"
+
+    - name: earlyoom
+      apt:
+        name: earlyoom
+        state: present
+
+    - name: earlyoom's settings
+      copy:
+        dest: /etc/default/earlyoom
+        mode: "0644"
+        content: |
+          # Managed by ansible-personalpc (oom-hardening.yml). Kill when available
+          # memory < 5% and free swap < 10%; never the processes logins need.
+          EARLYOOM_ARGS="-m 5 -s 10 -r 3600 --avoid '^(sshd|sshd-session|sshd-auth|systemd|systemd-logind|systemd-journal|dbus-daemon|init|tmux: server)$'"
+      register: earlyoom_conf
+
+    - name: Run earlyoom
+      systemd:
+        name: earlyoom.service
+        enabled: true
+        state: "{{ 'restarted' if earlyoom_conf is changed else 'started' }}"
