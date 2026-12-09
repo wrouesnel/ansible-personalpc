@@ -38,9 +38,50 @@ claude-session-state restore || true
 # systemctl stop sends SIGTERM: a clean exit, so it isn't restarted.
 trap 'exit 0' TERM INT
 
-while byobu-tmux has-session -t "=$N" 2>/dev/null; do
-    claude-session-state snapshot || true
-    claude-coordinator-oom || true
+# 0: the session is there. 1: it's gone (the tmux server answered without
+# it, or there's no tmux server). 2: can't tell, because /dev/null or the
+# tmux socket is broken. Never restart on 2: a second coordinator next to a
+# live one is worse than waiting.
+session_state() {
+    [ -c /dev/null ] || return 2
+    byobu-tmux has-session -t "=$N" 2>/dev/null && return 0
+    byobu-tmux list-sessions >/dev/null 2>&1 && return 1
+    # A tmux server is running but its socket isn't answering, so the socket
+    # was probably deleted.
+    pgrep -u "$UID" -x 'tmux: server' >/dev/null 2>&1 && return 2
+    return 1
+}
+
+# Try to repair what broke, and tell the user once per outage. Nothing here
+# may rely on /dev/null, which may be what's broken.
+recover() {
+    if [ -x /usr/local/sbin/devnode-heal ]; then
+        sudo -n /usr/local/sbin/devnode-heal </dev/zero 2>&1 | logger -t claude-coordinator || true
+    fi
+    # SIGUSR1 makes tmux servers recreate their sockets.
+    if [ -c /dev/null ]; then
+        pkill -USR1 -u "$UID" -x 'tmux: server' 2>/dev/null || true
+    fi
+    if [ -z "${NOTIFIED:-}" ]; then
+        NOTIFIED=1
+        logger -t claude-coordinator "can't check '$N' (/dev/null or tmux socket broken); repairing, not restarting" || true
+        if command -v host-alert >/dev/zero 2>&1; then
+            host-alert "$(hostname): coordinator watcher can't check its session" 5 \
+                "/dev/null or the tmux socket is broken. Ran devnode-heal and SIGUSR1 to tmux; not restarting the coordinator." \
+                </dev/zero >/dev/zero 2>&1 || true
+        fi
+    fi
+}
+
+while :; do
+    set +e; session_state; st=$?; set -e
+    case $st in
+        0) NOTIFIED=
+           claude-session-state snapshot || true
+           claude-coordinator-oom || true ;;
+        1) break ;;
+        *) recover ;;
+    esac
     sleep 15 &
     wait $!
 done
