@@ -3,8 +3,9 @@
 # hourly, from the newest sanoid snapshot of the home dataset (so it needs
 # zfs_snapshots). Off unless claude_backup_repository is set (local.yml).
 #
-# claude-backup.service is a system unit that runs as the user: a root
-# ExecStartPre points /run/claude-backup/home at the newest hourly snapshot,
+# claude-backup.service is a system unit that runs as the user:
+# claude-backup-prepare.service (root, run first) points /run/claude-backup/home
+# at the newest hourly snapshot,
 # and BindReadOnlyPaths puts the snapshot's copies of the backed-up top-level
 # directories over the live ones for that service only. restic sees the
 # usual paths, so each run finds its parent and only reads what changed.
@@ -69,13 +70,13 @@
           [Unit]
           Description=Back up Claude Code transcripts with restic
           Wants=network-online.target
-          After=network-online.target
+          Requires=claude-backup-prepare.service
+          After=network-online.target claude-backup-prepare.service
           OnFailure=claude-backup-failed.service
 
           [Service]
           Type=oneshot
-          ExecStartPre=+/usr/local/sbin/claude-backup-prepare {{ home_dir }}
-          # Written by claude-backup-prepare; read again when ExecStart spawns.
+          # Written by claude-backup-prepare.service.
           EnvironmentFile=-/run/claude-backup/env
           ExecStart={{ user_dirs.bin }}/claude-backup
           User={{ claude_backup_user }}
@@ -85,6 +86,19 @@
           {% endfor %}
           Nice=10
           IOSchedulingClass=idle
+      # Its own unit: this service's mount namespace is made when it starts,
+      # so the snapshot has to be mounted on the host before then. (An
+      # ExecStartPre runs in the namespace too, even with +.)
+      - name: claude-backup-prepare.service
+        content: |
+          # Managed by ansible-personalpc (claude-backup.yml).
+          [Unit]
+          Description=Mount the newest home snapshot for claude-backup
+          OnFailure=claude-backup-failed.service
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/claude-backup-prepare {{ home_dir }}
       - name: claude-backup-failed.service
         content: |
           # Managed by ansible-personalpc (claude-backup.yml).

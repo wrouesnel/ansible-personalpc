@@ -1,8 +1,8 @@
 #!/bin/bash
 # claude-backup-prepare <home> - point /run/claude-backup/home at <home> in the
 # newest sanoid hourly snapshot of the dataset holding it, for
-# claude-backup.service to bind over the live directories. Run as root
-# (ExecStartPre=+). Managed by ansible-personalpc (claude-backup.yml).
+# claude-backup.service to bind over the live directories. Run as root by
+# claude-backup-prepare.service. Managed by ansible-personalpc (claude-backup.yml).
 set -euo pipefail
 home=${1:?usage: claude-backup-prepare <home>}
 
@@ -17,9 +17,19 @@ if [ -z "$snap" ]; then
     exit 1
 fi
 name=${snap#*@}
-src="$mount/.zfs/snapshot/$name${rel:+/$rel}"
-# Accessing the snapshot directory mounts it.
-ls -d "$src/." >/dev/null
+snapdir=$mount/.zfs/snapshot/$name
+src="$snapdir${rel:+/$rel}"
+# Listing the snapshot mounts it, but the first lookups in a snapshot that
+# isn't mounted yet can fail while the automount is under way - retry.
+for _ in $(seq 10); do
+    ls "$snapdir/" >/dev/null 2>&1 || true
+    [ -d "$src" ] && break
+    sleep 1
+done
+if [ ! -d "$src" ]; then
+    echo "claude-backup-prepare: $src isn't there (snapshot not mounted?)" >&2
+    exit 1
+fi
 
 mkdir -p /run/claude-backup
 ln -sfn "$src" /run/claude-backup/home.new
