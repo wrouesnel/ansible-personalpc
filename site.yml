@@ -49,6 +49,7 @@
 - import_playbook: udev.yml
 - import_playbook: zfs.yml
 - import_playbook: zfs-snapshots.yml
+- import_playbook: claude-backup.yml
 - import_playbook: boot.yml
 
 - import_playbook: packages.yml

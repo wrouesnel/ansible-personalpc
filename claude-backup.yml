@@ -1,0 +1,105 @@
+---
+# Back up Claude Code's transcripts and settings off the machine with restic,
+# hourly, from the newest sanoid snapshot of the home dataset (so it needs
+# zfs_snapshots). Off unless claude_backup_repository is set (local.yml).
+#
+# claude-backup.service is a system unit that runs as the user: a root
+# ExecStartPre points /run/claude-backup/home at the newest hourly snapshot,
+# and BindReadOnlyPaths puts the snapshot's copies of the backed-up top-level
+# directories over the live ones for that service only. restic sees the
+# usual paths, so each run finds its parent and only reads what changed.
+# (An unprivileged mount namespace would do the same, but Ubuntu's AppArmor
+# blocks those.) The user's session bus is passed in, for passwords in the
+# login keyring. Failures alert through host-alert.
+#
+# The repository has to exist (restic init). The units never forget or prune,
+# so the backup credentials needn't be able to delete.
+- hosts: localhost
+  connection: local
+  become: false
+  vars:
+    claude_backup_user: "{{ lookup('env', 'USER') }}"
+    claude_backup_uid: "{{ lookup('pipe', 'id -u') }}"
+    # The top-level directories of claude_backup_paths that get bound from
+    # the snapshot (files directly in $HOME aren't supported).
+    claude_backup_roots: "{{ claude_backup_paths | map('regex_replace', '/.*$', '') | unique | list }}"
+  tasks:
+  - name: Back up Claude Code's files
+    when: claude_backup_repository | length > 0
+    block:
+    - name: Backup script
+      template:
+        src: "{{ files_dir }}/home/bin/claude-backup.j2"
+        dest: "{{ user_dirs.bin }}/claude-backup"
+        mode: "0755"
+
+    - name: Snapshot preparation script
+      become: true
+      copy:
+        src: "{{ files_dir }}/usr/local/sbin/claude-backup-prepare"
+        dest: /usr/local/sbin/claude-backup-prepare
+        mode: "0755"
+
+    - name: Backup units
+      become: true
+      copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: "0644"
+        content: "{{ item.content }}"
+      loop:
+      - name: claude-backup.service
+        content: |
+          # Managed by ansible-personalpc (claude-backup.yml).
+          [Unit]
+          Description=Back up Claude Code transcripts with restic
+          Wants=network-online.target
+          After=network-online.target
+          OnFailure=claude-backup-failed.service
+
+          [Service]
+          Type=oneshot
+          ExecStartPre=+/usr/local/sbin/claude-backup-prepare {{ home_dir }}
+          # Written by claude-backup-prepare; read again when ExecStart spawns.
+          EnvironmentFile=-/run/claude-backup/env
+          ExecStart={{ user_dirs.bin }}/claude-backup
+          User={{ claude_backup_user }}
+          Environment=HOME={{ home_dir }} XDG_RUNTIME_DIR=/run/user/{{ claude_backup_uid }} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ claude_backup_uid }}/bus
+          {% for root in claude_backup_roots %}
+          BindReadOnlyPaths=-/run/claude-backup/home/{{ root }}:{{ home_dir }}/{{ root }}
+          {% endfor %}
+          Nice=10
+          IOSchedulingClass=idle
+      - name: claude-backup-failed.service
+        content: |
+          # Managed by ansible-personalpc (claude-backup.yml).
+          [Unit]
+          Description=Alert that the Claude Code backup failed
+
+          [Service]
+          Type=oneshot
+          ExecStart=/bin/sh -c 'journalctl -u claude-backup.service -n 15 -o cat --no-pager | /usr/local/bin/host-alert "%H: Claude Code backup failed" 4 -'
+      - name: claude-backup.timer
+        content: |
+          # Managed by ansible-personalpc (claude-backup.yml).
+          [Unit]
+          Description=Back up Claude Code transcripts hourly
+
+          [Timer]
+          # Just after sanoid's hourly snapshot.
+          OnCalendar=*:10
+          RandomizedDelaySec=2min
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+      register: claude_backup_units
+
+    - name: Run it hourly
+      become: true
+      systemd:
+        name: claude-backup.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ claude_backup_units is changed }}"

@@ -88,6 +88,33 @@ zfs_snapshot_datasets: [ROOT, USERDATA]
 zfs_snapshot_hourly: 48
 zfs_snapshot_daily: 14
 
+# Hourly off-machine backup of Claude Code's transcripts and settings with
+# restic (claude-backup.yml), from the newest sanoid hourly snapshot of the
+# home dataset. Off unless claude_backup_repository is set. The password
+# comes from claude_backup_password_command; claude_backup_env_wrapper is an
+# optional command prefix that sets credentials (e.g. AWS_* for S3).
+claude_backup_repository: ""
+claude_backup_password_command: ""
+claude_backup_env_wrapper: ""
+claude_backup_restic_options: []
+# Relative to $HOME; missing ones are skipped.
+claude_backup_paths:
+- .claude/projects
+- .claude/history.jsonl
+- .claude/CLAUDE.md
+- .claude/settings.json
+- .claude/skills
+- .claude/plans
+- .claude/uploads
+- claude
+claude_backup_excludes:
+- .credentials.json
+- .claude/session-env
+- .claude/paste-cache
+- .claude/shell-snapshots
+- .claude/cache
+- .claude/telemetry
+
 # How the machine's own checks (host-alert.yml: devnode-heal, the ZFS pool
 # capacity check, the coordinator's watcher) notify the user. Alerts always go
 # to the journal; host_alert_command, if set, also runs with /bin/sh as

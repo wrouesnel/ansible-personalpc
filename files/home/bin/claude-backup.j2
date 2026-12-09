@@ -1,0 +1,36 @@
+#!/bin/bash
+# claude-backup - back up Claude Code's transcripts and settings off the
+# machine with restic. Managed by ansible-personalpc (claude-backup.yml).
+#
+# Run by claude-backup.service (hourly, from claude-backup.timer), which binds
+# the newest sanoid hourly snapshot's copies of the backed-up directories over
+# the live ones, so each run is consistent but keeps the same paths - and so
+# only reads what changed. Tagged with the snapshot's name. Never forgets or
+# prunes: retention is a separate, manual job.
+#
+# Start a backup with: sudo systemctl start claude-backup.service
+#   claude-backup [restic backup options...]   (only inside that service)
+set -euo pipefail
+export PATH="$HOME/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+if [ -z "${CLAUDE_BACKUP_SNAPSHOT:-}" ]; then
+    echo "claude-backup: run it through claude-backup.service, which reads from a snapshot" >&2
+    exit 2
+fi
+
+export RESTIC_REPOSITORY={{ claude_backup_repository | quote }}
+export RESTIC_PASSWORD_COMMAND={{ claude_backup_password_command | quote }}
+ENV_WRAPPER=({{ claude_backup_env_wrapper | default('', true) }})
+OPTIONS=({% for o in claude_backup_restic_options %}{{ o | quote }} {% endfor %})
+PATHS=({% for p in claude_backup_paths %}{{ p | quote }} {% endfor %})
+EXCLUDES=({% for e in claude_backup_excludes %}--exclude={{ e | quote }} {% endfor %})
+
+present=()
+for p in "${PATHS[@]}"; do
+    [ -e "$HOME/$p" ] && present+=("$HOME/$p")
+done
+
+echo "claude-backup: $CLAUDE_BACKUP_SNAPSHOT"
+exec "${ENV_WRAPPER[@]}" restic "${OPTIONS[@]}" backup \
+    --host "$(hostname)" --tag "${CLAUDE_BACKUP_SNAPSHOT#*@}" --skip-if-unchanged \
+    "${EXCLUDES[@]}" "$@" -- "${present[@]}"

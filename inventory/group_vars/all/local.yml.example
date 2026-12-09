@@ -59,6 +59,12 @@ network:
 # hourly for 48 hours, daily for 14 days (zfs_snapshot_* in defaults.yml).
 #zfs_snapshots: true
 
+# Hourly restic backup of Claude Code's transcripts (needs zfs_snapshots).
+#claude_backup_repository: s3:https://s3.example.com/bucket/transcripts
+#claude_backup_password_command: secret-tool lookup service restic repo <repository>
+#claude_backup_env_wrapper: ~/bin/with-s3-credentials
+#claude_backup_restic_options: [-o, s3.bucket-lookup=path]
+
 # Notify the user of problems the machine finds itself (repaired /dev nodes,
 # a filling ZFS pool...). Run by /bin/sh as the user, with ALERT_TITLE,
 # ALERT_MESSAGE and ALERT_PRIORITY set.

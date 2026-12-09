@@ -1,0 +1,28 @@
+#!/bin/bash
+# claude-backup-prepare <home> - point /run/claude-backup/home at <home> in the
+# newest sanoid hourly snapshot of the dataset holding it, for
+# claude-backup.service to bind over the live directories. Run as root
+# (ExecStartPre=+). Managed by ansible-personalpc (claude-backup.yml).
+set -euo pipefail
+home=${1:?usage: claude-backup-prepare <home>}
+
+mount=$(findmnt -n -o TARGET --target "$home")
+dataset=$(findmnt -n -o SOURCE --target "$home")
+rel=${home#"$mount"}
+rel=${rel#/}
+snap=$(zfs list -H -t snapshot -o name -s creation -d 1 "$dataset" |
+    grep -E '@autosnap_.*_hourly$' | tail -n 1 || true)
+if [ -z "$snap" ]; then
+    echo "claude-backup-prepare: no sanoid hourly snapshot of $dataset" >&2
+    exit 1
+fi
+name=${snap#*@}
+src="$mount/.zfs/snapshot/$name${rel:+/$rel}"
+# Accessing the snapshot directory mounts it.
+ls -d "$src/." >/dev/null
+
+mkdir -p /run/claude-backup
+ln -sfn "$src" /run/claude-backup/home.new
+mv -Tf /run/claude-backup/home.new /run/claude-backup/home
+printf 'CLAUDE_BACKUP_SNAPSHOT=%s\n' "$snap" >/run/claude-backup/env
+echo "claude-backup-prepare: $snap"
