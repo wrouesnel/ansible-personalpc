@@ -14,15 +14,21 @@ set -u
 umask 022
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-#     name    major minor mode group
+# The last column is a path that has to exist for the node to be checked
+# (- for always), and the group has to exist too. /dev/kvm only exists while
+# the kvm module is loaded; its group matters because a container given
+# /dev/kvm that chgrps it to "kvm" uses the container's GID for kvm, which on
+# the host is some other group, and VMs then fail with permission denied.
+#     name    major minor mode group  only if
 NODES=(
-    "null     1     3     666  root"
-    "zero     1     5     666  root"
-    "full     1     7     666  root"
-    "random   1     8     666  root"
-    "urandom  1     9     666  root"
-    "tty      5     0     666  tty"
-    "ptmx     5     2     666  tty"
+    "null     1     3     666  root   -"
+    "zero     1     5     666  root   -"
+    "full     1     7     666  root   -"
+    "random   1     8     666  root   -"
+    "urandom  1     9     666  root   -"
+    "tty      5     0     666  tty    -"
+    "ptmx     5     2     666  tty    -"
+    "kvm      10    232   660  kvm    /sys/class/misc/kvm"
 )
 
 STATE_DIR=/run/devnode-heal
@@ -42,7 +48,9 @@ fixed=()
 failed=()
 
 for entry in "${NODES[@]}"; do
-    read -r name major minor mode group <<<"$entry"
+    read -r name major minor mode group needs <<<"$entry"
+    [ "$needs" = - ] || [ -e "$needs" ] || continue
+    [ -n "$(getent group "$group")" ] || continue
     node=/dev/$name
     want="character special file $(printf '%x:%x' "$major" "$minor")"
     have=$(stat -c '%F %t:%T' -- "$node" 2>&1)
@@ -118,7 +126,7 @@ if [ $recent -ge $ESCALATE_COUNT ]; then
 fi
 message=$(printf '%s\n' "${fixed[@]/#/repaired }" "${failed[@]/#/FAILED }" | grep -v '^$')
 message="$message
-Something is replacing device nodes in /dev - look for a root process using them as files."
+Something is replacing device nodes in /dev or changing their owner - look for a root process using them as files, or a container given them."
 log notice "$title"
 
 # Notify each repair until it escalates, then at most once per window - a

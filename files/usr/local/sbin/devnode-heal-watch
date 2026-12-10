@@ -12,7 +12,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 inotifywait -m -q -e create,delete,move,attrib --format '%f' /dev |
 while read -r name; do
     case $name in
-    null|zero|full|random|urandom|tty|ptmx) ;;
+    null|zero|full|random|urandom|tty|ptmx|kvm) ;;
     *) continue ;;
     esac
     systemctl start --no-block devnode-heal.service
