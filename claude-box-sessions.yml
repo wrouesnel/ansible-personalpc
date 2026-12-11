@@ -40,6 +40,7 @@
         resume_permission_mode: "{{ claude_box_sessions_resume_permission_mode }}"
         worktrees: "{{ claude_box_sessions_worktrees | bool }}"
         per_hour: "{{ claude_box_sessions_per_hour | int }}"
+        rate_exempt: "{{ claude_box_sessions_rate_exempt }}"
 
   # User scope, so every session sees it. Opt-in: it changes the user's
   # Claude config.
