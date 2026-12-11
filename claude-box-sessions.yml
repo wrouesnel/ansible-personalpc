@@ -21,6 +21,50 @@
     loop:
     - claude-box-sessions
     - notify-done
+    - claude-login-check
+
+  # Sessions here run unattended, so warn before the sign-in runs out rather
+  # than finding every session (and a restarted coordinator) stuck at /login.
+  - name: Units for the sign-in check
+    copy:
+      dest: "{{ home_dir }}/.config/systemd/user/{{ item.name }}"
+      mode: "0644"
+      content: "{{ item.content }}"
+    loop:
+    - name: claude-login-check.service
+      content: |
+        # Managed by ansible-personalpc (claude-box-sessions.yml).
+        [Unit]
+        Description=Warn before Claude Code's sign-in expires
+
+        [Service]
+        Type=oneshot
+        ExecStart={{ user_dirs.bin }}/claude-login-check --warn-days {{ claude_login_warn_days }}
+    - name: claude-login-check.timer
+      content: |
+        # Managed by ansible-personalpc (claude-box-sessions.yml).
+        [Unit]
+        Description=Check Claude Code's sign-in expiry every 6 hours
+
+        [Timer]
+        OnStartupSec=5min
+        OnUnitActiveSec=6h
+
+        [Install]
+        WantedBy=timers.target
+    loop_control:
+      label: "{{ item.name }}"
+    register: login_check_units
+
+  - name: Run the sign-in check
+    systemd:
+      name: claude-login-check.timer
+      scope: user
+      enabled: true
+      state: started
+      daemon_reload: "{{ login_check_units is changed }}"
+    environment:
+      XDG_RUNTIME_DIR: /run/user/{{ ansible_user_uid }}
 
   - name: Its settings directory
     file:

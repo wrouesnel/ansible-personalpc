@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Warn the user before Claude Code's sign-in on this machine runs out.
+
+  claude-login-check [--warn-days N]
+
+Managed by ansible-personalpc (claude-box.yml), run by claude-login-check.timer.
+The access token renews itself, but the refresh token behind it doesn't: when
+it expires, every session here needs an interactive /login (claude-box-login),
+and a coordinator restarted after that never comes up. This reads only the
+expiry times from ~/.claude/.credentials.json, never the tokens, and alerts
+through host-alert: high priority within --warn-days (default 3), urgent once
+it has expired or the sign-in is missing. At most one alert a day per level.
+"""
+import argparse
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+CREDS = os.path.join(HOME, ".claude", ".credentials.json")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")),
+                     "claude-login-check")
+
+
+def alert(level, title, message):
+    os.makedirs(STATE, exist_ok=True)
+    stamp = os.path.join(STATE, f"alerted-{level}")
+    try:
+        if time.time() - os.path.getmtime(stamp) < 86400:
+            return
+    except OSError:
+        pass
+    subprocess.run(["/usr/local/bin/host-alert", title, str(level), message], check=False)
+    with open(stamp, "w"):
+        pass
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--warn-days", type=float, default=3)
+    a = ap.parse_args()
+    host = socket.gethostname().split(".")[0]
+    fix = "Sign in again with `claude-box-login` (or /login in any session)."
+
+    try:
+        with open(CREDS) as f:
+            oauth = json.load(f).get("claudeAiOauth") or {}
+    except (OSError, ValueError):
+        oauth = {}
+    expires = oauth.get("refreshTokenExpiresAt")
+    if not expires:
+        alert(5, f"{host}: Claude isn't signed in",
+              f"No sign-in expiry in {CREDS}, so sessions can't start. {fix}")
+        return
+    left = expires / 1000 - time.time()
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(expires / 1000))
+    if left <= 0:
+        alert(5, f"{host}: Claude sign-in expired",
+              f"It expired at {when}; sessions here can't reach Claude. {fix}")
+    elif left < a.warn_days * 86400:
+        alert(4, f"{host}: Claude sign-in expires {when}",
+              f"About {left / 86400:.1f} days left. {fix}")
+    else:
+        # Fine again (e.g. after a new sign-in): let the next warning through.
+        for level in (4, 5):
+            try:
+                os.unlink(os.path.join(STATE, f"alerted-{level}"))
+            except FileNotFoundError:
+                pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -81,6 +81,9 @@ claude_box_sessions_new_project_git: true
 # Per calling session; rate_exempt lists session names with no limit.
 claude_box_sessions_per_hour: 6
 claude_box_sessions_rate_exempt: []
+# Warn (host-alert) this many days before Claude Code's sign-in expires,
+# on machines with claude-box-sessions.
+claude_login_warn_days: 3
 
 # Passwordless sudo for the user running the playbook (sudo.yml), for machines
 # agents run unattended. claude_box turns it on regardless. Off by default.
@@ -133,6 +136,12 @@ claude_backup_paths:
 - .claude/history.jsonl
 - .claude/CLAUDE.md
 - .claude/settings.json
+- .claude/keybindings.json
+- .claude/agents
+- .claude/commands
+- .claude/hooks
+- .claude/plugins/installed_plugins.json
+- .claude/plugins/known_marketplaces.json
 - .claude/skills
 - .claude/plans
 - .claude/uploads
