@@ -5,17 +5,22 @@
 #
 # Its settings (claude_box_sessions_* in defaults.yml) are written to
 # ~/.config/claude-box-sessions/config.json: where projects live, the sessions
-# table and whether to commit it, the fresh-groups wrapper, and the
-# permission mode for resumed sessions.
+# table and whether to commit it, the checkout layout, and the permission
+# mode for resumed sessions.
 - hosts: localhost
   connection: local
   become: false
   tasks:
-  - name: Install claude-box-sessions
+  # notify-done tells the user a session is done or waiting on them, through
+  # host-alert (host-alert.yml), so it goes wherever the machine's alerts go.
+  - name: Install claude-box-sessions and notify-done
     copy:
-      src: files/claude-box/claude-box-sessions
-      dest: "{{ user_dirs.bin }}/claude-box-sessions"
+      src: "files/claude-box/{{ item }}"
+      dest: "{{ user_dirs.bin }}/{{ item }}"
       mode: "0755"
+    loop:
+    - claude-box-sessions
+    - notify-done
 
   - name: Its settings directory
     file:
@@ -34,7 +39,6 @@
         name_prefix: "{{ claude_box_sessions_name_prefix }}"
         table: "{{ claude_box_sessions_table }}"
         table_commit: "{{ claude_box_sessions_table_commit | bool }}"
-        fresh_groups_command: "{{ claude_box_sessions_fresh_groups_command }}"
         resume_permission_mode: "{{ claude_box_sessions_resume_permission_mode }}"
         worktrees: "{{ claude_box_sessions_worktrees | bool }}"
         layout: "{{ claude_box_sessions_layout }}"

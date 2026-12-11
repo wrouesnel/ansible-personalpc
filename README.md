@@ -67,7 +67,7 @@ and resumes any stopped session. It comes with `claude_box`;
 `claude_box_sessions: true` installs it without the coordinator, and
 `claude_box_sessions_mcp: true` registers it as an MCP server for every
 session. Its behaviour on a given machine (sessions table, project root,
-fresh groups, permission mode) is set by the `claude_box_sessions_*`
+checkout layout, permission mode) is set by the `claude_box_sessions_*`
 variables in `defaults.yml`. Run `claude-box-sessions --help` for details.
 
 `passwordless_sudo: true` gives that user passwordless sudo on its own, for a

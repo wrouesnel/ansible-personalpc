@@ -59,3 +59,14 @@
         path: "{{ user_dirs.downloads }}/claude-{{ claude_code_version }}-{{ claude_code_platform }}"
         state: absent
     when: local_claude_code_version is version(claude_code_version, '<')
+
+  # The user's own instructions for every session, from a file the machine's
+  # settings name (e.g. in the settings repo), so they're kept and the same
+  # on every run. Change that file, not ~/.claude/CLAUDE.md: a run replaces
+  # it, keeping a dated copy of what it replaced.
+  - name: The user's CLAUDE.md
+    when: claude_code_user_claude_md | length > 0
+    copy:
+      src: "{{ claude_code_user_claude_md }}"
+      dest: "{{ home_dir }}/.claude/CLAUDE.md"
+      backup: true

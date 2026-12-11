@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Set one key in ~/.claude/settings.json: claude-setting.py KEY JSON-VALUE.
+A dotted KEY (permissions.defaultMode) sets a key inside an object.
 
 Writes nothing if it already has that value, so a run never touches the file
 under a running session. Other keys are kept. Prints "changed" if it wrote.
@@ -18,9 +19,15 @@ try:
 except FileNotFoundError:
     settings = {}
 
-if key in settings and settings[key] == value:
+*parents, last = key.split(".")
+obj = settings
+for k in parents:
+    if not isinstance(obj.get(k), dict):
+        obj[k] = {}
+    obj = obj[k]
+if last in obj and obj[last] == value:
     sys.exit(0)
-settings[key] = value
+obj[last] = value
 
 os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
 fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".settings.json.")

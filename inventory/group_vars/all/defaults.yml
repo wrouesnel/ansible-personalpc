@@ -44,9 +44,16 @@ clevis_ssh_port: 22
 # and nameserver=<dns> in local.yml.
 clevis_initramfs_network: ip=dhcp
 
+# A file to install as ~/.claude/CLAUDE.md, the user's instructions for every
+# Claude session (claude-code.yml). Empty leaves that file alone.
+claude_code_user_claude_md: ""
+
 # An agent host (claude-box.yml): a Claude coordinator session at boot, once the
 # user has signed in with claude-box-login. Off by default.
 claude_box: false
+# A git repo to clone as the coordinator's working directory (~/claude), for
+# its instructions and sessions tables. Empty: just a directory.
+claude_box_coordinator_repo: ""
 
 # On an agent host, start Remote Control in every Claude session (the
 # remoteControlAtStartup setting), not only in the coordinator.
@@ -56,15 +63,13 @@ claude_remote_control_at_startup: true
 # sessions like an agent coordinator. Installed where this or claude_box is
 # on; _mcp also registers it as a user-scope MCP server for every session.
 # The sessions table goes in the coordinator's directory, and is committed
-# if that's a git repo. Without a fresh_groups_command, starting with fresh
-# groups is refused. name_prefix ~ means "<hostname>-".
+# if that's a git repo. name_prefix ~ means "<hostname>-".
 claude_box_sessions: false
 claude_box_sessions_mcp: false
 claude_box_sessions_root: "{{ home_dir }}/src"
 claude_box_sessions_name_prefix: ~
 claude_box_sessions_table: "{{ home_dir }}/claude/SESSIONS-{{ ansible_hostname }}.md"
 claude_box_sessions_table_commit: true
-claude_box_sessions_fresh_groups_command: ""
 claude_box_sessions_resume_permission_mode: bypassPermissions
 claude_box_sessions_worktrees: true
 # Where a repository given by URL is cloned: flat (<root>/<repo>) or

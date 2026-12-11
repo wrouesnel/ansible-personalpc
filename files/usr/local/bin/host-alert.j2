@@ -9,12 +9,16 @@
 # user (from root, via runuser), with ALERT_TITLE, ALERT_MESSAGE and
 # ALERT_PRIORITY (ntfy-style: 3 default, 4 high, 5 urgent) set. Exits 0
 # unless that command fails; never waits more than 30 seconds for it.
+#
+# A caller can also set ALERT_TAGS (ntfy tags, e.g. white_check_mark) and
+# ALERT_LINK (a URL to open) in the environment; they're passed on as they
+# are, and the alert command can use them or not.
 set -u
 ALERT_USER={{ host_alert_user | quote }}
 ALERT_COMMAND={{ (host_alert_command | default('', true)) | quote }}
 
 if [ $# -lt 2 ]; then
-    sed -n '2,13p' "$0" >&2
+    sed -n '2,17p' "$0" >&2
     exit 2
 fi
 title=$1 priority=$2 message=${3:-}
@@ -31,7 +35,8 @@ if [ "$(id -u)" = 0 ] && [ -n "$ALERT_USER" ] && [ "$ALERT_USER" != root ]; then
         HOME="$(getent passwd "$ALERT_USER" | cut -d: -f6)" \
         XDG_RUNTIME_DIR="/run/user/$uid" \
         ALERT_TITLE="$title" ALERT_MESSAGE="$message" ALERT_PRIORITY="$priority" \
+        ALERT_TAGS="${ALERT_TAGS:-}" ALERT_LINK="${ALERT_LINK:-}" \
         /bin/sh -c "$ALERT_COMMAND"
 fi
 ALERT_TITLE="$title" ALERT_MESSAGE="$message" ALERT_PRIORITY="$priority" \
-    exec timeout 30 /bin/sh -c "$ALERT_COMMAND"
+    ALERT_TAGS="${ALERT_TAGS:-}" ALERT_LINK="${ALERT_LINK:-}" exec timeout 30 /bin/sh -c "$ALERT_COMMAND"

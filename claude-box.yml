@@ -12,8 +12,9 @@
 # Claude needs an interactive sign-in first, so the service stays skipped until
 # ~/.claude/.credentials.json exists. claude-box-login walks a new user through
 # that, and claude-coordinator.path then starts the session.
-# Bypass mode still asks to be accepted once, on the first attach. The directory
-# trust prompt doesn't appear: the playbook has already answered it.
+# Bypass mode is the default for every session, with its one-time confirmation
+# already given. The directory trust prompt doesn't appear either: the
+# playbook has already answered it.
 # Run directly, this would set up a coordinator on any machine; check first.
 - hosts: localhost
   connection: local
@@ -50,7 +51,51 @@
       dest: /etc/profile.d/claude-box-login.sh
       mode: "0644"
 
+  # The coordinator works in ~/claude. With claude_box_coordinator_repo it's
+  # a clone of that repo (its instructions, the sessions tables, the user's
+  # shared notes), kept across machines; otherwise just a directory.
+  - name: Look at the coordinator's working directory
+    shell: |
+      d={{ (home_dir ~ '/claude') | quote }}
+      if [ ! -e "$d" ]; then echo missing
+      elif [ -z "$(ls -A "$d")" ]; then echo empty
+      elif git -C "$d" rev-parse --show-toplevel 2>/dev/null | grep -qxF "$d"; then
+        echo "repo $(git -C "$d" remote get-url origin 2>/dev/null)"
+      else echo other
+      fi
+    register: coordinator_dir
+    changed_when: false
+    check_mode: false
+
+  - name: Clone the coordinator's repo
+    when:
+    - claude_box_coordinator_repo | length > 0
+    - coordinator_dir.stdout in ['missing', 'empty']
+    command: git clone -- {{ claude_box_coordinator_repo | quote }} {{ (home_dir ~ '/claude') | quote }}
+
+  - name: Check it's a clone of that repo
+    when:
+    - claude_box_coordinator_repo | length > 0
+    - coordinator_dir.stdout not in ['missing', 'empty']
+    assert:
+      that: coordinator_dir.stdout == 'repo ' ~ claude_box_coordinator_repo
+      fail_msg: >-
+        ~/claude should be a clone of {{ claude_box_coordinator_repo }}, but it's
+        {{ coordinator_dir.stdout }}. Move it aside or fix its origin first.
+
+  # Its own hooks, if it has any (e.g. one that pushes each commit).
+  - name: Use the repo's git hooks
+    when: claude_box_coordinator_repo | length > 0
+    shell: |
+      d={{ (home_dir ~ '/claude') | quote }}
+      [ -d "$d/githooks" ] || exit 0
+      [ "$(git -C "$d" config --get core.hooksPath)" = githooks ] && exit 0
+      git -C "$d" config core.hooksPath githooks && echo changed
+    register: coordinator_hooks
+    changed_when: "'changed' in coordinator_hooks.stdout"
+
   - name: Create the coordinator's working directory
+    when: claude_box_coordinator_repo | length == 0
     file:
       path: "{{ home_dir }}/claude"
       state: directory
@@ -63,16 +108,23 @@
     register: trust_dir
     changed_when: "'changed' in trust_dir.stdout"
 
-  # Every session, not just the coordinator, so the user can reach the ones it
-  # starts and the ones they start themselves from claude.ai or the app.
-  - name: Turn on Remote Control for every Claude session
+  # Every session, not just the coordinator: Remote Control, so the user can
+  # reach the ones it starts and the ones they start themselves from claude.ai
+  # or the app, and permission prompts bypassed, which is what an agent host
+  # is for (without the one-time confirmation, which nobody is there to give).
+  - name: Claude settings for every session
     script:
       cmd: >-
-        files/claude-box/claude-setting.py remoteControlAtStartup
-        {{ claude_remote_control_at_startup | bool | to_json | quote }}
+        files/claude-box/claude-setting.py {{ item.key }} {{ item.value | to_json | quote }}
       executable: python3
-    register: remote_control
-    changed_when: "'changed' in remote_control.stdout"
+    loop:
+    - { key: remoteControlAtStartup, value: "{{ claude_remote_control_at_startup | bool }}" }
+    - { key: permissions.defaultMode, value: bypassPermissions }
+    - { key: skipDangerousModePermissionPrompt, value: true }
+    loop_control:
+      label: "{{ item.key }}"
+    register: claude_settings
+    changed_when: "'changed' in claude_settings.stdout"
 
   - name: Install the coordinator scripts
     copy:

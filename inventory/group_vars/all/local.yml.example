@@ -59,11 +59,19 @@ network:
 # hourly for 48 hours, daily for 14 days (zfs_snapshot_* in defaults.yml).
 #zfs_snapshots: true
 
+# An agent host: a coordinator session at boot, working in a clone of your
+# coordinator repo.
+#claude_box: true
+#claude_box_coordinator_repo: https://git.example.com/you/coordinator.git
+
+# Install your instructions for every Claude session as ~/.claude/CLAUDE.md
+# (kept in the settings repo, beside local.yml).
+#claude_code_user_claude_md: "{{ playbook_dir }}/local/files/claude/CLAUDE.md"
+
 # claude-box-sessions: start and resume sessions like an agent coordinator
 # (on by itself wherever claude_box is). See defaults.yml for the settings.
 #claude_box_sessions: true
 #claude_box_sessions_mcp: true
-#claude_box_sessions_fresh_groups_command: ~/bin/with-fresh-groups
 #claude_box_sessions_layout: upstream
 
 # Hourly restic backup of Claude Code's transcripts (needs zfs_snapshots).
@@ -74,7 +82,8 @@ network:
 
 # Notify the user of problems the machine finds itself (repaired /dev nodes,
 # a filling ZFS pool...). Run by /bin/sh as the user, with ALERT_TITLE,
-# ALERT_MESSAGE and ALERT_PRIORITY set.
+# ALERT_MESSAGE and ALERT_PRIORITY set, and ALERT_TAGS and ALERT_LINK when the
+# caller gives them (notify-done does).
 #host_alert_command: >-
 #  printf '%s' "$ALERT_MESSAGE" | curl -fsS -H "Title: $ALERT_TITLE"
 #  -H "Priority: $ALERT_PRIORITY" --data-binary @- https://ntfy.example.com/alerts

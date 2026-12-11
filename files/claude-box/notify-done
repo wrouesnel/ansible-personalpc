@@ -1,0 +1,42 @@
+#!/bin/sh
+# Tell the user that a Claude session has finished, or has stopped to wait on
+# them. Managed by ansible-personalpc (claude-box-sessions.yml).
+#
+#   notify-done [-w] <summary> [details | -]
+#
+# The title is "<session name>: done" (or ": waiting on you" with -w, at high
+# priority), and the session's Remote Control link goes with it. It's sent
+# through host-alert, so it goes wherever the machine's alerts go
+# (host_alert_command), and is logged either way. A question that needs an
+# answer is better asked another way, if the machine has one.
+set -eu
+
+what=done tags=white_check_mark prio=3
+if [ "${1:-}" = -w ]; then what="waiting on you" tags=hourglass prio=4; shift; fi
+[ $# -ge 1 ] || { sed -n '2,11p' "$0" >&2; exit 2; }
+summary=$1
+details=${2:-}
+[ "$details" = - ] && details=$(cat)
+
+# The calling session: the nearest ancestor process with a session record.
+name= link=
+p=$PPID
+while [ "${p:-0}" -gt 1 ]; do
+    rec="$HOME/.claude/sessions/$p.json"
+    if [ -f "$rec" ]; then
+        name=$(sed -n 's/.*"name":"\([^"]*\)".*/\1/p' "$rec")
+        id=$(sed -n 's/.*"bridgeSessionId":"\(session_[A-Za-z0-9]*\)".*/\1/p' "$rec")
+        [ -n "$id" ] && link="https://claude.ai/code/$id"
+        break
+    fi
+    p=$(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null | cut -d' ' -f2) || break
+done
+[ -n "$name" ] || name=$(byobu-tmux display-message -p '#S' 2>/dev/null || true)
+name=${name:-$(basename "$PWD")}
+host=$(hostname)
+case "$name" in "$host"-*) ;; *) name="$host-$name" ;; esac
+
+command -v host-alert >/dev/null 2>&1 || PATH=/usr/local/bin:$PATH
+message=$(printf '%s\n%s\n%s' "$summary" "$details" "$link" | sed '/^$/d')
+ALERT_TAGS=$tags ALERT_LINK=$link host-alert "$name: $what" "$prio" "$message"
+echo "notified: $name: $what"

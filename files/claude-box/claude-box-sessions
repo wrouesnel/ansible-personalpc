@@ -3,9 +3,9 @@
 
   claude-box-sessions list [--json]
   claude-box-sessions find <text> [--json]
-  claude-box-sessions start <name> [--no-git] [--prompt TEXT|-] [--note TEXT] [--fresh-groups]
-  claude-box-sessions start --repo <dir> [--task <task>] [--prompt ...] [--note ...] [--fresh-groups]
-  claude-box-sessions resume <session-id|name|tmux> [--prompt ...] [--fresh-groups]
+  claude-box-sessions start <name> [--no-git] [--prompt TEXT|-] [--note TEXT]
+  claude-box-sessions start --repo <dir> [--task <task>] [--prompt ...] [--note ...]
+  claude-box-sessions resume <session-id|name|tmux> [--prompt ...]
   claude-box-sessions mcp            serve the same as MCP tools on stdio
 
 Managed by ansible-personalpc (claude-box-sessions.yml). Does the coordinator's routine
@@ -48,8 +48,6 @@ in the environment overrides each. Nothing machine-specific is assumed:
   table                   the Markdown sessions table each start adds a row to
                           (default ~/claude/SESSIONS-<host>.md; made if missing)
   table_commit            commit the row, if the table is in a git repo (true)
-  fresh_groups_command    a wrapper that starts a command with the user's
-                          current groups; "" means fresh_groups is refused
   resume_permission_mode  --permission-mode for resumed sessions, which
                           otherwise bring back their old mode (bypassPermissions;
                           "" leaves it to Claude)
@@ -83,7 +81,6 @@ DEFAULTS = {
     "name_prefix": f"{HOST}-",
     "table": os.path.join(HOME, "claude", f"SESSIONS-{HOST}.md"),
     "table_commit": True,
-    "fresh_groups_command": "",
     "resume_permission_mode": "bypassPermissions",
     "worktrees": True,
     "layout": "flat",
@@ -110,7 +107,7 @@ def load_config():
             conf[k] = int(v)
         else:
             conf[k] = v
-    for k in ("root", "table", "fresh_groups_command"):
+    for k in ("root", "table"):
         if conf[k]:
             conf[k] = os.path.expanduser(conf[k])
     return conf
@@ -119,7 +116,6 @@ def load_config():
 CONF = load_config()
 ROOT = os.path.realpath(CONF["root"])
 TABLE = CONF["table"]
-FRESH_GROUPS = CONF["fresh_groups_command"]
 PER_HOUR = int(CONF["per_hour"])
 PREFIX = CONF["name_prefix"]
 EXEMPT = set(CONF["rate_exempt"] if isinstance(CONF["rate_exempt"], list)
@@ -308,18 +304,8 @@ def git(repo, *args):
 
 # ---------------------------------------------------------------- starting
 
-def check_fresh_groups():
-    if not FRESH_GROUPS:
-        raise Refused("fresh_groups isn't set up on this machine (fresh_groups_command)")
-    if not os.access(FRESH_GROUPS, os.X_OK):
-        raise Refused(f"{FRESH_GROUPS} isn't there to start with fresh groups")
-
-
-def launch(tmux_name, cwd, claude_args, fresh_groups):
+def launch(tmux_name, cwd, claude_args):
     cmd = shlex.join(["claude", *claude_args])
-    if fresh_groups:
-        check_fresh_groups()
-        cmd = shlex.quote(FRESH_GROUPS) + " " + cmd
     pane = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", tmux_name, "-c", cwd,
                 "-x", "200", "-y", "50", cmd).strip()
     return pane
@@ -408,8 +394,7 @@ def add_table_row(name, cwd, tmux_name, note, link):
         f"row added, commit failed: {r.stderr.strip() or r.stdout.strip()}"
 
 
-def start(name=None, repo=None, task=None, prompt=None, note=None, fresh_groups=False,
-          git_init=None):
+def start(name=None, repo=None, task=None, prompt=None, note=None, git_init=None):
     with Lock():
         try:
             check_rate()
@@ -424,8 +409,6 @@ def start(name=None, repo=None, task=None, prompt=None, note=None, fresh_groups=
                                 else git_init)
             if tmux_has(plan["tmux"]):
                 raise Refused(f"a tmux session named {plan['tmux']} already exists")
-            if fresh_groups:
-                check_fresh_groups()
         except Refused as e:
             log("refused", request="start", name=name, repo=repo, task=task, reason=str(e))
             raise
@@ -434,13 +417,13 @@ def start(name=None, repo=None, task=None, prompt=None, note=None, fresh_groups=
         try:
             made = plan["make"]()
             pane = launch(plan["tmux"], plan["dir"],
-                          ["--remote-control", session_name, "-n", session_name], fresh_groups)
+                          ["--remote-control", session_name, "-n", session_name])
         except Refused as e:
             log("start-failed", name=session_name, dir=plan["dir"], reason=str(e))
             raise
         result = {"name": session_name, "dir": plan["dir"], "tmux": plan["tmux"],
                   "pane": pane, "created": made}
-        log("started", **result, note=note, fresh_groups=fresh_groups)
+        log("started", **result, note=note)
     try:
         d = wait_ready(pane, accept_trust=True)
     except Refused as e:
@@ -630,7 +613,7 @@ def plan_repo(repo, task):
 
 def started_by_us():
     """Sessions this tool started or resumed, by session ID, with the latest
-    record of each: name, dir, tmux, fresh_groups, link."""
+    record of each: name, dir, tmux, link."""
     started = {}
     out = {}
     for e in log_entries():
@@ -674,7 +657,7 @@ def transcript_title(path):
     return title
 
 
-def resume(session, prompt=None, fresh_groups=False):
+def resume(session, prompt=None):
     """Resume a stopped session: one this tool started (by ID, name or tmux
     name), or any session on this machine by its ID."""
     with Lock():
@@ -689,7 +672,6 @@ def resume(session, prompt=None, fresh_groups=False):
                 sid = match[0]
                 rec = ours[sid]
                 name, cwd, tmux_name = rec["name"], rec["dir"], rec["tmux"]
-                fresh_groups = fresh_groups or rec.get("fresh_groups", False)
             elif re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
                               session):
                 sid = session
@@ -723,9 +705,8 @@ def resume(session, prompt=None, fresh_groups=False):
         mode = CONF["resume_permission_mode"]
         pane = launch(tmux_name, cwd, ["--resume", sid,
                                        *(["--permission-mode", mode] if mode else []),
-                                       "--remote-control", name], fresh_groups)
-        log("resumed", name=name, sessionId=sid, dir=cwd, tmux=tmux_name, pane=pane,
-            fresh_groups=fresh_groups)
+                                       "--remote-control", name])
+        log("resumed", name=name, sessionId=sid, dir=cwd, tmux=tmux_name, pane=pane)
     d = wait_ready(pane, accept_trust=True)
     result = {"name": name, "dir": cwd, "tmux": tmux_name, "pane": pane, "sessionId": sid}
     if d.get("name") != name:
@@ -774,16 +755,14 @@ TOOLS = [
                     "checkouts match, it lists them: ask the user which), or a clone URL "
                     "(cloned if there's no checkout); "
                     "if a session already runs there, also give `task` for a new git worktree "
-                    "and branch. Optional first `prompt`, a `note` for the sessions table, and "
-                    "`fresh_groups` when it needs groups added since login (kvm, libvirt). "
+                    "and branch. Optional first `prompt` and a `note` for the sessions table. "
                     "Rate-limited and logged. It never creates repositories or remotes.",
      "inputSchema": {"type": "object", "properties": {
          "name": {"type": "string"}, "repo": {"type": "string"}, "task": {"type": "string"},
          "git": {"type": "boolean",
                  "description": "For a new project: make it a git repository (default "
                                 "from this machine's settings). Never makes a remote."},
-         "prompt": {"type": "string"}, "note": {"type": "string"},
-         "fresh_groups": {"type": "boolean"}}}},
+         "prompt": {"type": "string"}, "note": {"type": "string"}}}},
     {"name": "resume_session",
      "description": "Resume a stopped session, with an optional prompt: one this tool "
                     "started by its session ID, name or tmux name, or any other session on "
@@ -802,7 +781,7 @@ def call_tool(name, args):
     if name == "start_session":
         return start(name=args.get("name"), repo=args.get("repo"), task=args.get("task"),
                      prompt=args.get("prompt"), note=args.get("note"),
-                     fresh_groups=bool(args.get("fresh_groups")), git_init=args.get("git"))
+                     git_init=args.get("git"))
     if name == "resume_session":
         return resume(args["session"], prompt=args.get("prompt"))
     raise Refused(f"no tool {name}")
@@ -876,13 +855,11 @@ def main():
     p.add_argument("--task")
     p.add_argument("--prompt")
     p.add_argument("--note")
-    p.add_argument("--fresh-groups", action="store_true")
     p.add_argument("--no-git", dest="git_init", action="store_false", default=None,
                    help="don't make a new project a git repository")
     p = sub.add_parser("resume")
     p.add_argument("session")
     p.add_argument("--prompt")
-    p.add_argument("--fresh-groups", action="store_true")
     sub.add_parser("mcp")
     a = ap.parse_args()
 
@@ -894,11 +871,10 @@ def main():
         elif a.cmd == "start":
             print(json.dumps(start(name=a.name, repo=a.repo, task=a.task,
                                    prompt=read_prompt(a.prompt) if a.prompt else None,
-                                   note=a.note, fresh_groups=a.fresh_groups,
-                                   git_init=a.git_init), indent=1))
+                                   note=a.note, git_init=a.git_init), indent=1))
         elif a.cmd == "resume":
-            print(json.dumps(resume(a.session, read_prompt(a.prompt) if a.prompt else None,
-                                    fresh_groups=a.fresh_groups), indent=1))
+            print(json.dumps(resume(a.session, read_prompt(a.prompt) if a.prompt else None),
+                             indent=1))
         elif a.cmd == "mcp":
             serve_mcp()
     except Refused as e:
