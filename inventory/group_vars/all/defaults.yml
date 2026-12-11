@@ -52,6 +52,24 @@ claude_box: false
 # remoteControlAtStartup setting), not only in the coordinator.
 claude_remote_control_at_startup: true
 
+# claude-box-sessions (claude-box-sessions.yml): start, find and resume
+# sessions like an agent coordinator. Installed where this or claude_box is
+# on; _mcp also registers it as a user-scope MCP server for every session.
+# The rest describe the machine, and assume nothing by default: no sessions
+# table, no fresh-groups wrapper, Claude's own permission mode on resume.
+# name_prefix ~ means "<hostname>-".
+claude_box_sessions: false
+claude_box_sessions_mcp: false
+claude_box_sessions_root: "{{ home_dir }}/src"
+claude_box_sessions_name_prefix: ~
+claude_box_sessions_table: ""
+claude_box_sessions_table_commit: true
+claude_box_sessions_fresh_groups_command: ""
+claude_box_sessions_accept_trust: true
+claude_box_sessions_resume_permission_mode: ""
+claude_box_sessions_worktrees: true
+claude_box_sessions_per_hour: 6
+
 # Passwordless sudo for the user running the playbook (sudo.yml), for machines
 # agents run unattended. claude_box turns it on regardless. Off by default.
 passwordless_sudo: false

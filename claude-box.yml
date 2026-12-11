@@ -14,6 +14,16 @@
 # that, and claude-coordinator.path then starts the session.
 # Bypass mode still asks to be accepted once, on the first attach. The directory
 # trust prompt doesn't appear: the playbook has already answered it.
+# Run directly, this would set up a coordinator on any machine; check first.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+  - name: Check this is meant to be an agent host
+    assert:
+      that: claude_box | bool
+      fail_msg: claude_box isn't set for this machine (local.yml), so claude-box.yml won't run.
+
 - import_playbook: sudo.yml
 
 - hosts: localhost

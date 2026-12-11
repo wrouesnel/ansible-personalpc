@@ -1,0 +1,738 @@
+#!/usr/bin/env python3
+"""Start, list, find and resume Claude Remote Control sessions on an agent host.
+
+  claude-box-sessions list [--json]
+  claude-box-sessions find <text> [--json]
+  claude-box-sessions start <name> [--prompt TEXT|-] [--note TEXT] [--fresh-groups]
+  claude-box-sessions start --repo <dir> [--task <task>] [--prompt ...] [--note ...] [--fresh-groups]
+  claude-box-sessions resume <session-id|name|tmux> [--prompt ...] [--any]
+  claude-box-sessions mcp            serve the same as MCP tools on stdio
+
+Managed by ansible-personalpc (claude-box.yml). Does the coordinator's routine
+session work, so any session can start another one:
+
+start <name>
+    A new project: slugifies the name, refuses if <root>/<slug> exists (any
+    case), makes it, and starts `claude --remote-control <prefix><slug>` in a
+    detached byobu-tmux session named <slug>.
+start --repo <dir> [--task <task>]
+    An existing directory directly under <root>. If a session is already
+    running there, --task is required: the new session gets its own git
+    worktree, <root>/<repo>-worktrees/<task> on a new branch <task>, and is
+    named <prefix><repo>-<task> (tmux <repo>-<task>). Refuses an existing
+    branch, directory or tmux session. It never clones or creates repos.
+
+Either way it accepts the folder trust prompt if it shows (accept_trust;
+otherwise it reports the session waiting there), waits for the Remote Control
+link, sends the first prompt if given, and adds a row to the sessions table
+if one is configured.
+
+resume
+    Only a session this tool started (from its log), unless --any is given,
+    which is for acting with the user's agreement and isn't offered over MCP.
+    Uses resume_permission_mode if set, and renames the session to its
+    recorded name if it came back with another.
+
+Guardrails: names are slugified and checked; at most CLAUDE_BOX_SESSIONS_PER_HOUR
+starts and resumes (default 6) per hour; every action, including refusals, is
+logged to $XDG_STATE_HOME/claude-box-sessions/log.jsonl and the journal. It
+never stops or kills a session. It makes no repositories or remotes.
+
+Settings come from ~/.config/claude-box-sessions/config.json (written by the
+playbook from its claude_box_sessions_* variables), and CLAUDE_BOX_SESSIONS_<KEY>
+in the environment overrides each. Nothing machine-specific is assumed:
+
+  root                    where projects live (default ~/src)
+  name_prefix             put before each session's name (default "<host>-")
+  table                   a Markdown sessions table to add a row to; "" for none
+  table_commit            commit the row, if the table is in a git repo (true)
+  fresh_groups_command    a wrapper that starts a command with the user's
+                          current groups; "" means fresh_groups is refused
+  accept_trust            accept the folder trust prompt for the directory it
+                          starts in (true); false leaves the session waiting
+  resume_permission_mode  --permission-mode for resumed sessions; "" leaves
+                          it to Claude
+  worktrees               allow --task worktrees (true)
+  per_hour                starts and resumes allowed per hour (6)
+"""
+import argparse
+import fcntl
+import glob
+import json
+import os
+import re
+import shlex
+import socket
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+HOST = socket.gethostname().split(".")[0]
+CONFIG_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")),
+                           "claude-box-sessions", "config.json")
+DEFAULTS = {
+    "root": os.path.join(HOME, "src"),
+    "name_prefix": f"{HOST}-",
+    "table": "",
+    "table_commit": True,
+    "fresh_groups_command": "",
+    "accept_trust": True,
+    "resume_permission_mode": "",
+    "worktrees": True,
+    "per_hour": 6,
+}
+
+
+def load_config():
+    conf = dict(DEFAULTS)
+    try:
+        with open(CONFIG_FILE) as f:
+            conf.update({k: v for k, v in json.load(f).items() if k in DEFAULTS})
+    except FileNotFoundError:
+        pass
+    for k, default in DEFAULTS.items():
+        v = os.environ.get(f"CLAUDE_BOX_SESSIONS_{k.upper()}")
+        if v is None:
+            continue
+        if isinstance(default, bool):
+            conf[k] = v.lower() in ("1", "true", "yes", "on")
+        elif isinstance(default, int):
+            conf[k] = int(v)
+        else:
+            conf[k] = v
+    for k in ("root", "table", "fresh_groups_command"):
+        if conf[k]:
+            conf[k] = os.path.expanduser(conf[k])
+    return conf
+
+
+CONF = load_config()
+ROOT = os.path.realpath(CONF["root"])
+TABLE = CONF["table"]
+FRESH_GROUPS = CONF["fresh_groups_command"]
+PER_HOUR = int(CONF["per_hour"])
+PREFIX = CONF["name_prefix"]
+STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")),
+                         "claude-box-sessions")
+LOG = os.path.join(STATE_DIR, "log.jsonl")
+SESSIONS_DIR = os.path.join(HOME, ".claude", "sessions")
+SLUG_MAX = 48
+# How long to wait for each step of a start.
+TRUST_WAIT = 30
+READY_WAIT = 90
+
+
+class Refused(Exception):
+    """A request the tool won't carry out; the message says why."""
+
+
+# ---------------------------------------------------------------- logging
+
+def caller():
+    """The Claude session this was run from, if any: walk up the process tree
+    to a PID with a session record."""
+    pid = os.getppid()
+    for _ in range(30):
+        if pid <= 1:
+            break
+        rec = os.path.join(SESSIONS_DIR, f"{pid}.json")
+        if os.path.exists(rec):
+            try:
+                with open(rec) as f:
+                    d = json.load(f)
+                return d.get("name") or d.get("sessionId")
+            except (OSError, ValueError):
+                break
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                pid = int(f.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            break
+    return None
+
+
+def log(action, **fields):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    entry = {"time": int(time.time()), "action": action, "by": caller(), **fields}
+    with open(LOG, "a") as f:
+        f.write(json.dumps(entry) + "\n")
+    subprocess.run(["logger", "-t", "claude-box-sessions", "--", json.dumps(entry)],
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, check=False)
+
+
+def log_entries():
+    try:
+        with open(LOG) as f:
+            for line in f:
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    pass
+    except FileNotFoundError:
+        return
+
+
+def check_rate():
+    since = time.time() - 3600
+    n = sum(1 for e in log_entries()
+            if e.get("action") in ("started", "resumed") and e.get("time", 0) >= since)
+    if n >= PER_HOUR:
+        raise Refused(f"{n} sessions were started or resumed in the last hour (limit "
+                      f"{PER_HOUR}); ask the user or the coordinator")
+
+
+class Lock:
+    """One start or resume at a time, so checks and creation don't race."""
+
+    def __enter__(self):
+        os.makedirs(STATE_DIR, exist_ok=True)
+        self.f = open(os.path.join(STATE_DIR, "lock"), "w")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        self.f.close()
+
+
+# ---------------------------------------------------------------- sessions
+
+def slugify(name):
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    if not slug:
+        raise Refused(f"{name!r} has no letters or digits to make a name from")
+    if len(slug) > SLUG_MAX:
+        raise Refused(f"{slug!r} is longer than {SLUG_MAX} characters")
+    return slug
+
+
+def proc_start(pid):
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def running_sessions():
+    """Live interactive sessions, from Claude's own records."""
+    out = []
+    for path in glob.glob(os.path.join(SESSIONS_DIR, "*.json")):
+        try:
+            with open(path) as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if d.get("kind") != "interactive":
+            continue
+        if proc_start(d.get("pid")) != str(d.get("procStart")):
+            continue
+        bridge = d.get("bridgeSessionId")
+        out.append({
+            "name": d.get("name"),
+            "status": d.get("status"),
+            "cwd": d.get("cwd"),
+            "tmux": d.get("tmux"),
+            "pid": d.get("pid"),
+            "sessionId": d.get("sessionId"),
+            "link": f"https://claude.ai/code/{bridge}" if bridge else None,
+        })
+    return sorted(out, key=lambda s: (s["name"] or "", s["pid"] or 0))
+
+
+def tmux_env():
+    # A tmux server started from here would hand a Claude process's own
+    # variables to every session in it.
+    return {k: v for k, v in os.environ.items()
+            if not (k == "CLAUDECODE" or k.startswith("CLAUDE_CODE_"))}
+
+
+def tmux(*args, check=True, input=None):
+    r = subprocess.run(["byobu-tmux", *args], capture_output=True, text=True,
+                       env=tmux_env(), input=input)
+    if check and r.returncode != 0:
+        raise Refused(f"byobu-tmux {args[0]} failed: {r.stderr.strip()}")
+    return r.stdout
+
+
+def tmux_has(name):
+    return subprocess.run(["byobu-tmux", "has-session", "-t", f"={name}"],
+                          capture_output=True, env=tmux_env()).returncode == 0
+
+
+def under_root(path):
+    real = os.path.realpath(path)
+    return real == ROOT or real.startswith(ROOT + os.sep)
+
+
+def busy_dirs():
+    """Directories with a running session, or a tmux pane, in them."""
+    dirs = {os.path.realpath(s["cwd"]) for s in running_sessions() if s["cwd"]}
+    out = subprocess.run(["byobu-tmux", "list-panes", "-a", "-F", "#{pane_current_path}"],
+                         capture_output=True, text=True, env=tmux_env()).stdout
+    dirs |= {os.path.realpath(p) for p in out.splitlines() if p}
+    return dirs
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+
+
+# ---------------------------------------------------------------- starting
+
+def check_fresh_groups():
+    if not FRESH_GROUPS:
+        raise Refused("fresh_groups isn't set up on this machine (fresh_groups_command)")
+    if not os.access(FRESH_GROUPS, os.X_OK):
+        raise Refused(f"{FRESH_GROUPS} isn't there to start with fresh groups")
+
+
+def launch(tmux_name, cwd, claude_args, fresh_groups):
+    cmd = shlex.join(["claude", *claude_args])
+    if fresh_groups:
+        check_fresh_groups()
+        cmd = shlex.quote(FRESH_GROUPS) + " " + cmd
+    pane = tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", tmux_name, "-c", cwd,
+                "-x", "200", "-y", "50", cmd).strip()
+    return pane
+
+
+def screen(pane):
+    return tmux("capture-pane", "-p", "-t", pane, check=False)
+
+
+def record_for(pane):
+    """Claude's session record for the process in this tmux pane."""
+    for path in glob.glob(os.path.join(SESSIONS_DIR, "*.json")):
+        try:
+            with open(path) as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if (d.get("tmux") or "").endswith("." + pane) and \
+                proc_start(d.get("pid")) == str(d.get("procStart")):
+            return d
+    return None
+
+
+def wait_ready(pane, accept_trust):
+    """Accept the trust prompt if it shows, then wait until Claude is idle with
+    a Remote Control link. Returns its session record."""
+    deadline = time.time() + READY_WAIT
+    trust_deadline = time.time() + TRUST_WAIT
+    trusted = False
+    while time.time() < deadline:
+        if subprocess.run(["byobu-tmux", "has-session", "-t", pane], capture_output=True,
+                          env=tmux_env()).returncode != 0:
+            raise Refused("the session exited while starting")
+        d = record_for(pane)
+        if d and d.get("bridgeSessionId") and d.get("status") == "idle":
+            return d
+        text = screen(pane)
+        if not accept_trust and "Yes, I trust this folder" in text:
+            return None
+        if accept_trust and not trusted and time.time() < trust_deadline \
+                and "Yes, I trust this folder" in text:
+            tmux("send-keys", "-t", pane, "Down")
+            time.sleep(0.5)
+            if re.search(r"❯\s*Yes, I trust this folder", screen(pane)):
+                tmux("send-keys", "-t", pane, "Enter")
+                trusted = True
+            else:
+                raise Refused("couldn't select 'Yes' at the trust prompt; "
+                              f"see tmux pane {pane}")
+        time.sleep(1)
+    raise Refused(f"the session didn't come up within {READY_WAIT}s; see tmux pane {pane}")
+
+
+def send_prompt(pane, text):
+    # Bracketed paste keeps a multi-line prompt in one message.
+    buf = f"cbs-{os.getpid()}"
+    tmux("load-buffer", "-b", buf, "-", input=text)
+    tmux("paste-buffer", "-p", "-d", "-b", buf, "-t", pane)
+    time.sleep(0.5)
+    tmux("send-keys", "-t", pane, "Enter")
+
+
+def add_table_row(name, cwd, tmux_name, note, link):
+    """Append to the coordinator's sessions table and commit it, if the table
+    exists. Returns what happened, for the result."""
+    if not TABLE:
+        return "no sessions table configured"
+    if not os.path.exists(TABLE):
+        return f"{TABLE} doesn't exist; no row added"
+    shown = "~" + cwd[len(HOME):] if cwd.startswith(HOME + "/") else cwd
+    cells = [time.strftime("%Y-%m-%d"), name, f"`{shown}`", f"`{tmux_name}`",
+             " · ".join(x for x in [note or "", link or ""] if x)]
+    row = "| " + " | ".join(c.replace("|", "\\|").replace("\n", " ") for c in cells) + " |\n"
+    with open(TABLE, "a+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        if not f.read().endswith("\n"):
+            f.write("\n")
+        f.write(row)
+    table_dir, rel = os.path.split(os.path.realpath(TABLE))
+    if not CONF["table_commit"] or git(table_dir, "rev-parse", "--git-dir").returncode != 0:
+        return "row added"
+    r = git(table_dir, "commit", "-q", "-m", f"{rel}: {name}", "--", rel)
+    return "row added and committed" if r.returncode == 0 else \
+        f"row added, commit failed: {r.stderr.strip() or r.stdout.strip()}"
+
+
+def start(name=None, repo=None, task=None, prompt=None, note=None, fresh_groups=False):
+    with Lock():
+        try:
+            check_rate()
+            if repo:
+                plan = plan_repo(repo, task)
+            else:
+                if task:
+                    raise Refused("--task only goes with --repo")
+                if not name:
+                    raise Refused("give a name for the new project")
+                plan = plan_new(name)
+            if tmux_has(plan["tmux"]):
+                raise Refused(f"a tmux session named {plan['tmux']} already exists")
+            if fresh_groups:
+                check_fresh_groups()
+        except Refused as e:
+            log("refused", request="start", name=name, repo=repo, task=task, reason=str(e))
+            raise
+
+        session_name = f"{PREFIX}{plan['slug']}"
+        try:
+            made = plan["make"]()
+            pane = launch(plan["tmux"], plan["dir"],
+                          ["--remote-control", session_name, "-n", session_name], fresh_groups)
+        except Refused as e:
+            log("start-failed", name=session_name, dir=plan["dir"], reason=str(e))
+            raise
+        result = {"name": session_name, "dir": plan["dir"], "tmux": plan["tmux"],
+                  "pane": pane, "created": made}
+        log("started", **result, note=note, fresh_groups=fresh_groups)
+    try:
+        d = wait_ready(pane, accept_trust=CONF["accept_trust"])
+    except Refused as e:
+        log("start-failed", name=session_name, tmux=plan["tmux"], reason=str(e))
+        raise
+    if d is None:
+        result["waiting"] = (f"at the folder trust prompt (accept_trust is off); answer it in "
+                             f"tmux pane {pane}. The first prompt wasn't sent.")
+        log("waiting-for-trust", name=session_name, pane=pane)
+    else:
+        result["sessionId"] = d.get("sessionId")
+        result["link"] = f"https://claude.ai/code/{d['bridgeSessionId']}"
+        log("ready", name=session_name, sessionId=result["sessionId"], link=result["link"])
+        if prompt:
+            send_prompt(pane, prompt)
+            result["prompt_sent"] = True
+    result["table"] = add_table_row(session_name, plan["dir"], plan["tmux"],
+                                    " ".join(x for x in [plan.get("note"), note] if x),
+                                    result.get("link"))
+    return result
+
+
+def plan_new(name):
+    slug = slugify(name)
+    target = os.path.join(ROOT, slug)
+    for entry in os.listdir(ROOT):
+        if entry.lower() == slug:
+            raise Refused(f"{os.path.join(ROOT, entry)} already exists; start there with "
+                          "--repo, or pick another name")
+
+    def make():
+        os.mkdir(target)
+        return target
+    return {"slug": slug, "tmux": slug, "dir": target, "make": make}
+
+
+def plan_repo(repo, task):
+    path = repo if os.path.isabs(repo) else os.path.join(ROOT, repo)
+    path = os.path.realpath(path)
+    if os.path.dirname(path) != ROOT or not os.path.isdir(path):
+        raise Refused(f"{repo} isn't a directory directly under {ROOT}")
+    base = os.path.basename(path)
+    base_slug = re.sub(r"[^a-z0-9]+", "-", base.lower()).strip("-") or "repo"
+    busy = path in busy_dirs()
+    if not busy:
+        if task:
+            raise Refused(f"nothing is running in {path}; start there without --task")
+        return {"slug": base_slug, "tmux": base_slug, "dir": path, "make": lambda: None}
+
+    if not CONF["worktrees"]:
+        raise Refused(f"a session is already running in {path}, and worktrees are turned off")
+    if not task:
+        raise Refused(f"a session is already running in {path}; give --task for a worktree")
+    t = slugify(task)
+    if git(path, "rev-parse", "--show-toplevel").stdout.strip() != path:
+        raise Refused(f"{path} isn't the top of a git repository, so it can't have a worktree")
+    wt = os.path.join(ROOT, f"{base}-worktrees", t)
+    if os.path.lexists(wt):
+        raise Refused(f"{wt} already exists")
+    if git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{t}").returncode == 0:
+        raise Refused(f"branch {t} already exists in {path}")
+
+    def make():
+        r = git(path, "worktree", "add", "-b", t, wt)
+        if r.returncode != 0:
+            raise Refused(f"git worktree add failed: {r.stderr.strip()}")
+        return wt
+    return {"slug": f"{base_slug}-{t}", "tmux": f"{base_slug}-{t}", "dir": wt, "make": make,
+            "note": f"worktree of {base}, branch {t}"}
+
+
+# ---------------------------------------------------------------- resuming
+
+def started_by_us():
+    """Sessions this tool started or resumed, by session ID, with the latest
+    record of each: name, dir, tmux, fresh_groups, link."""
+    started = {}
+    out = {}
+    for e in log_entries():
+        if e.get("action") == "started":
+            started[e.get("name")] = e
+        elif e.get("action") == "ready" and e.get("sessionId"):
+            out[e["sessionId"]] = {**started.get(e.get("name"), {}), **e}
+        elif e.get("action") == "resumed" and e.get("sessionId"):
+            out[e["sessionId"]] = {**out.get(e["sessionId"], {}), **e}
+    return out
+
+
+def transcript(session_id):
+    hits = glob.glob(os.path.join(HOME, ".claude", "projects", "*", f"{session_id}.jsonl"))
+    return hits[0] if hits else None
+
+
+def transcript_cwd(path):
+    with open(path) as f:
+        for line in f:
+            try:
+                cwd = json.loads(line).get("cwd")
+            except ValueError:
+                continue
+            if cwd:
+                return cwd
+    return None
+
+
+def resume(session, prompt=None, any_session=False, fresh_groups=False):
+    with Lock():
+        try:
+            check_rate()
+            ours = started_by_us()
+            match = [sid for sid, e in ours.items()
+                     if session in (sid, e.get("name"), e.get("tmux"))]
+            if len(match) > 1:
+                raise Refused(f"{session} matches more than one session: {', '.join(match)}")
+            if match:
+                sid = match[0]
+                rec = ours[sid]
+                name, cwd, tmux_name = rec["name"], rec["dir"], rec["tmux"]
+                fresh_groups = fresh_groups or rec.get("fresh_groups", False)
+            elif any_session and re.fullmatch(r"[0-9a-f-]{36}", session):
+                sid = session
+                path = transcript(sid)
+                cwd = path and transcript_cwd(path)
+                if not cwd:
+                    raise Refused(f"no transcript with a directory for {sid}")
+                base = re.sub(r"[^a-z0-9]+", "-", os.path.basename(cwd).lower()).strip("-")
+                name, tmux_name = f"{PREFIX}{base}", base
+            elif any_session:
+                raise Refused("with --any, give the session ID")
+            else:
+                raise Refused(f"{session} wasn't started by claude-box-sessions; resuming "
+                              "other sessions needs the user (ask the coordinator)")
+            if any(s["sessionId"] == sid for s in running_sessions()):
+                raise Refused(f"{sid} is already running")
+            if not transcript(sid):
+                raise Refused(f"no transcript for {sid} on this machine")
+            if not os.path.isdir(cwd):
+                raise Refused(f"{cwd} no longer exists")
+            if tmux_has(tmux_name):
+                raise Refused(f"a tmux session named {tmux_name} already exists")
+        except Refused as e:
+            log("refused", request="resume", session=session, reason=str(e))
+            raise
+        mode = CONF["resume_permission_mode"]
+        pane = launch(tmux_name, cwd, ["--resume", sid,
+                                       *(["--permission-mode", mode] if mode else []),
+                                       "--remote-control", name], fresh_groups)
+        log("resumed", name=name, sessionId=sid, dir=cwd, tmux=tmux_name, pane=pane,
+            any=any_session, fresh_groups=fresh_groups)
+    d = wait_ready(pane, accept_trust=False)
+    result = {"name": name, "dir": cwd, "tmux": tmux_name, "pane": pane, "sessionId": sid}
+    if d.get("name") != name:
+        tmux("send-keys", "-t", pane, "-l", f"/rename {name}")
+        tmux("send-keys", "-t", pane, "Enter")
+        result["renamed_from"] = d.get("name")
+        time.sleep(3)
+        d = record_for(pane) or d
+    result["link"] = f"https://claude.ai/code/{d['bridgeSessionId']}"
+    if prompt:
+        send_prompt(pane, prompt)
+        result["prompt_sent"] = True
+    return result
+
+
+def find(text):
+    t = text.lower()
+    running = [s for s in running_sessions()
+               if any(t in str(s.get(k) or "").lower() for k in ("name", "tmux", "cwd", "sessionId"))]
+    live = {s["sessionId"] for s in running_sessions()}
+    stopped = [{"name": e.get("name"), "dir": e.get("dir"), "tmux": e.get("tmux"),
+                "sessionId": sid, "status": "not running", "link": e.get("link")}
+               for sid, e in started_by_us().items()
+               if sid not in live and any(t in str(e.get(k) or "").lower()
+                                          for k in ("name", "tmux", "dir"))]
+    return running + stopped
+
+
+# ---------------------------------------------------------------- MCP
+
+TOOLS = [
+    {"name": "list_sessions",
+     "description": "List the running Claude sessions on this machine: name, status, "
+                    "directory, tmux target, session ID and Remote Control link.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "find_session",
+     "description": "Find sessions whose name, tmux target, directory or session ID contains "
+                    "the text: running ones, and stopped ones this tool started.",
+     "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}},
+                     "required": ["text"]}},
+    {"name": "start_session",
+     "description": "Start a new Claude Remote Control session in a detached byobu-tmux "
+                    "session. Give `name` for a new project (a new empty directory under the "
+                    f"project root {ROOT}, refused if it exists), or `repo` (a directory "
+                    "directly under the root) to start there; "
+                    "if a session already runs there, also give `task` for a new git worktree "
+                    "and branch. Optional first `prompt`, a `note` for the sessions table, and "
+                    "`fresh_groups` when it needs groups added since login (kvm, libvirt). "
+                    "Rate-limited and logged. It doesn't clone or create repositories or remotes.",
+     "inputSchema": {"type": "object", "properties": {
+         "name": {"type": "string"}, "repo": {"type": "string"}, "task": {"type": "string"},
+         "prompt": {"type": "string"}, "note": {"type": "string"},
+         "fresh_groups": {"type": "boolean"}}}},
+    {"name": "resume_session",
+     "description": "Resume a stopped session that this tool started (by session ID, name or "
+                    "tmux name), with an optional prompt. Other "
+                    "sessions need the user: ask the coordinator.",
+     "inputSchema": {"type": "object", "properties": {
+         "session": {"type": "string"}, "prompt": {"type": "string"}},
+         "required": ["session"]}},
+]
+
+
+def call_tool(name, args):
+    if name == "list_sessions":
+        return running_sessions()
+    if name == "find_session":
+        return find(args["text"])
+    if name == "start_session":
+        return start(name=args.get("name"), repo=args.get("repo"), task=args.get("task"),
+                     prompt=args.get("prompt"), note=args.get("note"),
+                     fresh_groups=bool(args.get("fresh_groups")))
+    if name == "resume_session":
+        return resume(args["session"], prompt=args.get("prompt"))
+    raise Refused(f"no tool {name}")
+
+
+def serve_mcp():
+    def send(msg):
+        sys.stdout.write(json.dumps(msg) + "\n")
+        sys.stdout.flush()
+
+    for line in sys.stdin:
+        try:
+            req = json.loads(line)
+        except ValueError:
+            continue
+        method, rid = req.get("method"), req.get("id")
+        if rid is None:
+            continue  # notifications need no answer
+        if method == "initialize":
+            send({"jsonrpc": "2.0", "id": rid, "result": {
+                "protocolVersion": req.get("params", {}).get("protocolVersion", "2025-06-18"),
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "claude-box-sessions", "version": "1"}}})
+        elif method == "ping":
+            send({"jsonrpc": "2.0", "id": rid, "result": {}})
+        elif method == "tools/list":
+            send({"jsonrpc": "2.0", "id": rid, "result": {"tools": TOOLS}})
+        elif method == "tools/call":
+            p = req.get("params", {})
+            try:
+                out, err = call_tool(p.get("name"), p.get("arguments") or {}), False
+            except Refused as e:
+                out, err = f"refused: {e}", True
+            except Exception as e:  # report, don't kill the server
+                out, err = f"error: {type(e).__name__}: {e}", True
+            text = out if isinstance(out, str) else json.dumps(out, indent=1)
+            send({"jsonrpc": "2.0", "id": rid,
+                  "result": {"content": [{"type": "text", "text": text}], "isError": err}})
+        else:
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32601, "message": f"unknown method {method}"}})
+
+
+# ---------------------------------------------------------------- CLI
+
+def show(rows, as_json):
+    if as_json:
+        print(json.dumps(rows, indent=1))
+        return
+    for s in rows:
+        print(f"{s.get('name') or '-':45} {s.get('status') or '-':11} "
+              f"{s.get('tmux') or '-':40} {s.get('link') or ''}")
+
+
+def read_prompt(p):
+    return sys.stdin.read() if p == "-" else p
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="claude-box-sessions",
+                                 description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("list")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("find")
+    p.add_argument("text")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("start")
+    p.add_argument("name", nargs="?")
+    p.add_argument("--repo")
+    p.add_argument("--task")
+    p.add_argument("--prompt")
+    p.add_argument("--note")
+    p.add_argument("--fresh-groups", action="store_true")
+    p = sub.add_parser("resume")
+    p.add_argument("session")
+    p.add_argument("--prompt")
+    p.add_argument("--any", action="store_true",
+                   help="resume a session this tool didn't start (only with the user's OK)")
+    p.add_argument("--fresh-groups", action="store_true")
+    sub.add_parser("mcp")
+    a = ap.parse_args()
+
+    try:
+        if a.cmd == "list":
+            show(running_sessions(), a.json)
+        elif a.cmd == "find":
+            show(find(a.text), a.json)
+        elif a.cmd == "start":
+            print(json.dumps(start(name=a.name, repo=a.repo, task=a.task,
+                                   prompt=read_prompt(a.prompt) if a.prompt else None,
+                                   note=a.note, fresh_groups=a.fresh_groups), indent=1))
+        elif a.cmd == "resume":
+            print(json.dumps(resume(a.session, read_prompt(a.prompt) if a.prompt else None,
+                                    any_session=a.any, fresh_groups=a.fresh_groups), indent=1))
+        elif a.cmd == "mcp":
+            serve_mcp()
+    except Refused as e:
+        print(f"claude-box-sessions: refused: {e}", file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

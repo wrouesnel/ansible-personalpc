@@ -1,0 +1,55 @@
+---
+# claude-box-sessions: start, list, find and resume Claude sessions the way an
+# agent coordinator does, as a command and optionally an MCP server for every
+# session. On when claude_box_sessions or claude_box is set (local.yml).
+#
+# Everything about the machine is a setting (claude_box_sessions_* in
+# defaults.yml), written to ~/.config/claude-box-sessions/config.json: where
+# projects live, whether there's a sessions table and whether to commit it,
+# the fresh-groups wrapper, whether to accept the folder trust prompt, and the
+# permission mode for resumed sessions. Unset, it assumes none of them.
+- hosts: localhost
+  connection: local
+  become: false
+  tasks:
+  - name: Install claude-box-sessions
+    copy:
+      src: files/claude-box/claude-box-sessions
+      dest: "{{ user_dirs.bin }}/claude-box-sessions"
+      mode: "0755"
+
+  - name: Its settings directory
+    file:
+      path: "{{ home_dir }}/.config/claude-box-sessions"
+      state: directory
+      mode: "0755"
+
+  - name: Its settings
+    copy:
+      dest: "{{ home_dir }}/.config/claude-box-sessions/config.json"
+      mode: "0644"
+      content: "{{ settings | dict2items | rejectattr('value', 'none') | items2dict | to_nice_json }}\n"
+    vars:
+      settings:
+        root: "{{ claude_box_sessions_root }}"
+        name_prefix: "{{ claude_box_sessions_name_prefix }}"
+        table: "{{ claude_box_sessions_table }}"
+        table_commit: "{{ claude_box_sessions_table_commit | bool }}"
+        fresh_groups_command: "{{ claude_box_sessions_fresh_groups_command }}"
+        accept_trust: "{{ claude_box_sessions_accept_trust | bool }}"
+        resume_permission_mode: "{{ claude_box_sessions_resume_permission_mode }}"
+        worktrees: "{{ claude_box_sessions_worktrees | bool }}"
+        per_hour: "{{ claude_box_sessions_per_hour | int }}"
+
+  # User scope, so every session sees it. Opt-in: it changes the user's
+  # Claude config.
+  - name: Register it as an MCP server
+    when: claude_box_sessions_mcp | bool
+    shell: |
+      claude mcp get claude-box-sessions >/dev/null 2>&1 && exit 0
+      claude mcp add --scope user claude-box-sessions -- {{ (user_dirs.bin ~ '/claude-box-sessions') | quote }} mcp
+      echo changed
+    environment:
+      PATH: "{{ home_dir }}/.local/bin:{{ ansible_env.PATH }}"
+    register: sessions_mcp
+    changed_when: "'changed' in sessions_mcp.stdout"

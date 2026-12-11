@@ -59,6 +59,14 @@ network:
 # hourly for 48 hours, daily for 14 days (zfs_snapshot_* in defaults.yml).
 #zfs_snapshots: true
 
+# claude-box-sessions: start and resume sessions like an agent coordinator
+# (on by itself wherever claude_box is). See defaults.yml for the settings.
+#claude_box_sessions: true
+#claude_box_sessions_mcp: true
+#claude_box_sessions_table: "~/coordinator/SESSIONS-{{ ansible_hostname }}.md"
+#claude_box_sessions_fresh_groups_command: ~/bin/with-fresh-groups
+#claude_box_sessions_resume_permission_mode: bypassPermissions
+
 # Hourly restic backup of Claude Code's transcripts (needs zfs_snapshots).
 #claude_backup_repository: s3:https://s3.example.com/bucket/transcripts
 #claude_backup_password_command: secret-tool lookup service restic repo <repository>
