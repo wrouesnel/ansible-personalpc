@@ -114,6 +114,8 @@
   when: claude_box | default(False) | bool
 - import_playbook: claude-box-sessions.yml
   when: (claude_box_sessions | bool) or (claude_box | default(False) | bool)
+- import_playbook: agent-secrets.yml
+  when: agent_secrets | bool
 - import_playbook: personal-ppas.yml
 - import_playbook: minikube.yml
 - import_playbook: minio.yml

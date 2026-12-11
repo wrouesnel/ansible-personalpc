@@ -85,6 +85,22 @@ claude_box_sessions_rate_exempt: []
 # on machines with claude-box-sessions.
 claude_login_warn_days: 3
 
+# agent-secrets (agent-secrets.yml): lets agent sessions find, use, request and
+# store secrets through one interface, as a command and an MCP server.
+#   agent_secrets_repo       git repo to build it from (required when on)
+#   agent_secrets_version    branch, tag or commit to build
+#   agent_secrets_config     a config.yaml to install as
+#                            ~/.config/agent-secrets/config.yaml ("" leaves it alone)
+#   agent_secrets_mcp_server register it as an MCP server for every session
+#   agent_secrets_triage_dirs project directories whose sessions review stored
+#                            secrets; they get the server with --role triage
+agent_secrets: false
+agent_secrets_repo: ""
+agent_secrets_version: main
+agent_secrets_config: ""
+agent_secrets_mcp_server: true
+agent_secrets_triage_dirs: []
+
 # Passwordless sudo for the user running the playbook (sudo.yml), for machines
 # agents run unattended. claude_box turns it on regardless. Off by default.
 passwordless_sudo: false
