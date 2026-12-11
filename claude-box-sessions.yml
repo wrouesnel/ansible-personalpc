@@ -3,11 +3,10 @@
 # agent coordinator does, as a command and optionally an MCP server for every
 # session. On when claude_box_sessions or claude_box is set (local.yml).
 #
-# Everything about the machine is a setting (claude_box_sessions_* in
-# defaults.yml), written to ~/.config/claude-box-sessions/config.json: where
-# projects live, whether there's a sessions table and whether to commit it,
-# the fresh-groups wrapper, whether to accept the folder trust prompt, and the
-# permission mode for resumed sessions. Unset, it assumes none of them.
+# Its settings (claude_box_sessions_* in defaults.yml) are written to
+# ~/.config/claude-box-sessions/config.json: where projects live, the sessions
+# table and whether to commit it, the fresh-groups wrapper, and the
+# permission mode for resumed sessions.
 - hosts: localhost
   connection: local
   become: false
@@ -36,9 +35,10 @@
         table: "{{ claude_box_sessions_table }}"
         table_commit: "{{ claude_box_sessions_table_commit | bool }}"
         fresh_groups_command: "{{ claude_box_sessions_fresh_groups_command }}"
-        accept_trust: "{{ claude_box_sessions_accept_trust | bool }}"
         resume_permission_mode: "{{ claude_box_sessions_resume_permission_mode }}"
         worktrees: "{{ claude_box_sessions_worktrees | bool }}"
+        layout: "{{ claude_box_sessions_layout }}"
+        new_project_git: "{{ claude_box_sessions_new_project_git | bool }}"
         per_hour: "{{ claude_box_sessions_per_hour | int }}"
         rate_exempt: "{{ claude_box_sessions_rate_exempt }}"
 

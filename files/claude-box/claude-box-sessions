@@ -3,38 +3,39 @@
 
   claude-box-sessions list [--json]
   claude-box-sessions find <text> [--json]
-  claude-box-sessions start <name> [--prompt TEXT|-] [--note TEXT] [--fresh-groups]
+  claude-box-sessions start <name> [--no-git] [--prompt TEXT|-] [--note TEXT] [--fresh-groups]
   claude-box-sessions start --repo <dir> [--task <task>] [--prompt ...] [--note ...] [--fresh-groups]
-  claude-box-sessions resume <session-id|name|tmux> [--prompt ...] [--any]
+  claude-box-sessions resume <session-id|name|tmux> [--prompt ...] [--fresh-groups]
   claude-box-sessions mcp            serve the same as MCP tools on stdio
 
-Managed by ansible-personalpc (claude-box.yml). Does the coordinator's routine
+Managed by ansible-personalpc (claude-box-sessions.yml). Does the coordinator's routine
 session work, so any session can start another one:
 
 start <name>
     A new project: slugifies the name, refuses if <root>/<slug> exists (any
-    case), makes it, and starts `claude --remote-control <prefix><slug>` in a
+    case), makes it (a git repository unless --no-git), and starts `claude --remote-control <prefix><slug>` in a
     detached byobu-tmux session named <slug>.
-start --repo <dir> [--task <task>]
-    An existing directory directly under <root>. If a session is already
-    running there, --task is required: the new session gets its own git
-    worktree, <root>/<repo>-worktrees/<task> on a new branch <task>, and is
-    named <prefix><repo>-<task> (tmux <repo>-<task>). Refuses an existing
-    branch, directory or tmux session. It never clones or creates repos.
+start --repo <repo> [--task <task>]
+    A path under <root>, a name or owner/name matching the end of one
+    checkout's path (several matches are refused with the list, to ask the
+    user which), or a clone URL: an existing checkout of it, or else it's
+    cloned to where the layout puts it. If a session is already running in
+    the repo, a subdirectory or a worktree of it, --task is required: the new
+    session gets its own git worktree, <repo>-worktrees/<task> beside the
+    checkout on a new branch <task>, and is named <prefix><repo>-<task> (tmux
+    <repo>-<task>). Refuses an existing branch, directory or tmux session.
+    It never creates repositories or remotes.
 
-Either way it accepts the folder trust prompt if it shows (accept_trust;
-otherwise it reports the session waiting there), waits for the Remote Control
-link, sends the first prompt if given, and adds a row to the sessions table
-if one is configured.
+Either way it accepts the folder trust prompt, waits for the Remote Control
+link, sends the first prompt if given, and adds a row to the sessions table.
 
 resume
-    Only a session this tool started (from its log), unless --any is given,
-    which is for acting with the user's agreement and isn't offered over MCP.
-    Uses resume_permission_mode if set, and renames the session to its
-    recorded name if it came back with another.
+    A stopped session: one this tool started, by ID, name or tmux name, or
+    any other by its session ID. It keeps the name the session had here; one
+    from another machine is renamed to <prefix><directory>.
 
-Guardrails: names are slugified and checked; at most per_hour starts and
-resumes per hour for each calling session; every action, including refusals, is
+Guardrails: names are slugified and checked; nothing already running is
+touched; at most per_hour starts and resumes per hour for each calling session; every action, including refusals, is
 logged to $XDG_STATE_HOME/claude-box-sessions/log.jsonl and the journal. It
 never stops or kills a session. It makes no repositories or remotes.
 
@@ -44,15 +45,19 @@ in the environment overrides each. Nothing machine-specific is assumed:
 
   root                    where projects live (default ~/src)
   name_prefix             put before each session's name (default "<host>-")
-  table                   a Markdown sessions table to add a row to; "" for none
+  table                   the Markdown sessions table each start adds a row to
+                          (default ~/claude/SESSIONS-<host>.md; made if missing)
   table_commit            commit the row, if the table is in a git repo (true)
   fresh_groups_command    a wrapper that starts a command with the user's
                           current groups; "" means fresh_groups is refused
-  accept_trust            accept the folder trust prompt for the directory it
-                          starts in (true); false leaves the session waiting
-  resume_permission_mode  --permission-mode for resumed sessions; "" leaves
-                          it to Claude
+  resume_permission_mode  --permission-mode for resumed sessions, which
+                          otherwise bring back their old mode (bypassPermissions;
+                          "" leaves it to Claude)
   worktrees               allow --task worktrees (true)
+  new_project_git         git init a new project's directory (true; --no-git
+                          or git: false skips it). No remote is ever made.
+  layout                  where a cloned repository goes: flat (<root>/<repo>)
+                          or upstream (<root>/<host>/<owner>/<repo>)
   per_hour                starts and resumes allowed per hour, for each
                           calling session (6)
   rate_exempt             session names with no limit, e.g. the coordinator
@@ -76,12 +81,13 @@ CONFIG_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, 
 DEFAULTS = {
     "root": os.path.join(HOME, "src"),
     "name_prefix": f"{HOST}-",
-    "table": "",
+    "table": os.path.join(HOME, "claude", f"SESSIONS-{HOST}.md"),
     "table_commit": True,
     "fresh_groups_command": "",
-    "accept_trust": True,
-    "resume_permission_mode": "",
+    "resume_permission_mode": "bypassPermissions",
     "worktrees": True,
+    "layout": "flat",
+    "new_project_git": True,
     "per_hour": 6,
     "rate_exempt": [],
 }
@@ -351,8 +357,6 @@ def wait_ready(pane, accept_trust):
         if d and d.get("bridgeSessionId") and d.get("status") == "idle":
             return d
         text = screen(pane)
-        if not accept_trust and "Yes, I trust this folder" in text:
-            return None
         if accept_trust and not trusted and time.time() < trust_deadline \
                 and "Yes, I trust this folder" in text:
             tmux("send-keys", "-t", pane, "Down")
@@ -379,10 +383,12 @@ def send_prompt(pane, text):
 def add_table_row(name, cwd, tmux_name, note, link):
     """Append to the coordinator's sessions table and commit it, if the table
     exists. Returns what happened, for the result."""
-    if not TABLE:
-        return "no sessions table configured"
     if not os.path.exists(TABLE):
-        return f"{TABLE} doesn't exist; no row added"
+        os.makedirs(os.path.dirname(TABLE), exist_ok=True)
+        with open(TABLE, "x") as f:
+            f.write(f"# Sessions ({HOST})\n\nEvery Claude session started on {HOST}, oldest "
+                    "first.\n\n| Started | Session name | Directory | byobu-tmux target | Notes |\n"
+                    "|---|---|---|---|---|\n")
     shown = "~" + cwd[len(HOME):] if cwd.startswith(HOME + "/") else cwd
     cells = [time.strftime("%Y-%m-%d"), name, f"`{shown}`", f"`{tmux_name}`",
              " · ".join(x for x in [note or "", link or ""] if x)]
@@ -396,12 +402,14 @@ def add_table_row(name, cwd, tmux_name, note, link):
     table_dir, rel = os.path.split(os.path.realpath(TABLE))
     if not CONF["table_commit"] or git(table_dir, "rev-parse", "--git-dir").returncode != 0:
         return "row added"
+    git(table_dir, "add", "--", rel)
     r = git(table_dir, "commit", "-q", "-m", f"{rel}: {name}", "--", rel)
     return "row added and committed" if r.returncode == 0 else \
         f"row added, commit failed: {r.stderr.strip() or r.stdout.strip()}"
 
 
-def start(name=None, repo=None, task=None, prompt=None, note=None, fresh_groups=False):
+def start(name=None, repo=None, task=None, prompt=None, note=None, fresh_groups=False,
+          git_init=None):
     with Lock():
         try:
             check_rate()
@@ -412,7 +420,8 @@ def start(name=None, repo=None, task=None, prompt=None, note=None, fresh_groups=
                     raise Refused("--task only goes with --repo")
                 if not name:
                     raise Refused("give a name for the new project")
-                plan = plan_new(name)
+                plan = plan_new(name, CONF["new_project_git"] if git_init is None
+                                else git_init)
             if tmux_has(plan["tmux"]):
                 raise Refused(f"a tmux session named {plan['tmux']} already exists")
             if fresh_groups:
@@ -433,28 +442,23 @@ def start(name=None, repo=None, task=None, prompt=None, note=None, fresh_groups=
                   "pane": pane, "created": made}
         log("started", **result, note=note, fresh_groups=fresh_groups)
     try:
-        d = wait_ready(pane, accept_trust=CONF["accept_trust"])
+        d = wait_ready(pane, accept_trust=True)
     except Refused as e:
         log("start-failed", name=session_name, tmux=plan["tmux"], reason=str(e))
         raise
-    if d is None:
-        result["waiting"] = (f"at the folder trust prompt (accept_trust is off); answer it in "
-                             f"tmux pane {pane}. The first prompt wasn't sent.")
-        log("waiting-for-trust", name=session_name, pane=pane)
-    else:
-        result["sessionId"] = d.get("sessionId")
-        result["link"] = f"https://claude.ai/code/{d['bridgeSessionId']}"
-        log("ready", name=session_name, sessionId=result["sessionId"], link=result["link"])
-        if prompt:
-            send_prompt(pane, prompt)
-            result["prompt_sent"] = True
+    result["sessionId"] = d.get("sessionId")
+    result["link"] = f"https://claude.ai/code/{d['bridgeSessionId']}"
+    log("ready", name=session_name, sessionId=result["sessionId"], link=result["link"])
+    if prompt:
+        send_prompt(pane, prompt)
+        result["prompt_sent"] = True
     result["table"] = add_table_row(session_name, plan["dir"], plan["tmux"],
                                     " ".join(x for x in [plan.get("note"), note] if x),
                                     result.get("link"))
     return result
 
 
-def plan_new(name):
+def plan_new(name, git_init):
     slug = slugify(name)
     target = os.path.join(ROOT, slug)
     for entry in os.listdir(ROOT):
@@ -464,19 +468,138 @@ def plan_new(name):
 
     def make():
         os.mkdir(target)
+        if git_init:
+            r = git(target, "init", "-q", "-b", "main")
+            if r.returncode != 0:
+                raise Refused(f"git init failed: {r.stderr.strip()}")
         return target
-    return {"slug": slug, "tmux": slug, "dir": target, "make": make}
+    return {"slug": slug, "tmux": slug, "dir": target, "make": make,
+            "note": "new project" + ("" if git_init else ", no git repository")}
+
+
+SEARCH_DEPTH = 4
+COMPONENT = re.compile(r"[A-Za-z0-9._~-]+")
+
+
+def parse_url(spec):
+    """(host, [path components]) for a clone URL (https://, ssh://, git://,
+    file:// or user@host:path), or None if spec isn't one."""
+    m = re.fullmatch(r"(?:[a-z+]+://)(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.+)", spec) or \
+        re.fullmatch(r"[^@/:]+@([^/:]+):(.+)", spec)
+    if not m:
+        return None
+    parts = [p for p in m.group(2).split("/") if p]
+    if parts and parts[-1].endswith(".git"):
+        parts[-1] = parts[-1][:-4]
+    if not parts or not all(COMPONENT.fullmatch(p) and p not in (".", "..") for p in parts):
+        raise Refused(f"can't make a directory from {spec}")
+    host = m.group(1).lower()
+    if not COMPONENT.fullmatch(host):
+        raise Refused(f"can't make a directory from {spec}")
+    return host, parts
+
+
+def norm_url(url):
+    try:
+        u = parse_url(url.strip())
+    except Refused:
+        return None
+    return u and (u[0], tuple(p.lower() for p in u[1]))
+
+
+def checkouts():
+    """Git checkouts under the root, up to SEARCH_DEPTH deep, not looking
+    inside a checkout or a -worktrees directory."""
+    out = []
+
+    def walk(d, depth):
+        try:
+            entries = sorted(os.scandir(d), key=lambda e: e.name)
+        except OSError:
+            return
+        for e in entries:
+            if not e.is_dir(follow_symlinks=False) or e.name.startswith(".") \
+                    or e.name.endswith("-worktrees"):
+                continue
+            if os.path.exists(os.path.join(e.path, ".git")):
+                out.append(e.path)
+            elif depth < SEARCH_DEPTH:
+                walk(e.path, depth + 1)
+    walk(ROOT, 1)
+    return out
+
+
+def layout_path(host, parts):
+    if CONF["layout"] == "upstream":
+        return os.path.join(ROOT, host, *parts)
+    return os.path.join(ROOT, parts[-1])
+
+
+def resolve_repo(spec):
+    """The checkout to start in, and a clone URL if it has to be cloned first.
+    Refuses, listing them, when several checkouts match."""
+    url = parse_url(spec)
+    if url:
+        want = norm_url(spec)
+        target = layout_path(*url)
+        if os.path.isdir(target):
+            origin = git(target, "remote", "get-url", "origin").stdout
+            if norm_url(origin) != want:
+                raise Refused(f"{target} exists but its origin isn't {spec}")
+            return os.path.realpath(target), None
+        same = [c for c in checkouts()
+                if norm_url(git(c, "remote", "get-url", "origin").stdout) == want]
+        if len(same) == 1:
+            return os.path.realpath(same[0]), None
+        if len(same) > 1:
+            raise Refused(ambiguous(spec, same))
+        if os.path.lexists(target):
+            raise Refused(f"{target} exists and isn't a directory")
+        return target, spec
+
+    # A path under the root, or one checkout whose path ends with spec.
+    if os.path.isabs(spec) or os.path.isdir(os.path.join(ROOT, spec)):
+        path = os.path.realpath(spec if os.path.isabs(spec) else os.path.join(ROOT, spec))
+        if not (path.startswith(ROOT + os.sep) and os.path.isdir(path)):
+            raise Refused(f"{spec} isn't a directory under {ROOT}")
+        return path, None
+    want = [p.lower() for p in spec.strip("/").split("/") if p]
+    if not want or not all(COMPONENT.fullmatch(p) for p in want):
+        raise Refused(f"{spec} isn't a repository name, path or URL")
+    found = [c for c in checkouts()
+             if [p.lower() for p in os.path.relpath(c, ROOT).split(os.sep)][-len(want):] == want]
+    if not found:
+        raise Refused(f"no checkout under {ROOT} matches {spec}; give its clone URL to clone it")
+    if len(found) > 1:
+        raise Refused(ambiguous(spec, found))
+    return os.path.realpath(found[0]), None
+
+
+def ambiguous(spec, paths):
+    return (f"{spec} matches {len(paths)} checkouts; ask the user which, and give its path: "
+            + "; ".join(os.path.relpath(p, ROOT) for p in paths))
 
 
 def plan_repo(repo, task):
-    path = repo if os.path.isabs(repo) else os.path.join(ROOT, repo)
-    path = os.path.realpath(path)
-    if os.path.dirname(path) != ROOT or not os.path.isdir(path):
-        raise Refused(f"{repo} isn't a directory directly under {ROOT}")
+    path, clone = resolve_repo(repo)
     base = os.path.basename(path)
     base_slug = re.sub(r"[^a-z0-9]+", "-", base.lower()).strip("-") or "repo"
-    busy = repo_busy(path)
-    if not busy:
+    if clone:
+        if task:
+            raise Refused(f"{repo} isn't checked out yet; start without --task")
+
+        def make():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            r = subprocess.run(["git", "clone", "--", clone, path], capture_output=True,
+                               text=True, stdin=subprocess.DEVNULL,
+                               env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+            if r.returncode != 0:
+                raise Refused(f"git clone failed: {r.stderr.strip()}")
+            return path
+        return {"slug": base_slug, "tmux": base_slug, "dir": path, "make": make,
+                "note": f"cloned from {clone}"}
+
+    if not repo_busy(path):
         if task:
             raise Refused(f"nothing is running in {path}; start there without --task")
         return {"slug": base_slug, "tmux": base_slug, "dir": path, "make": lambda: None}
@@ -488,7 +611,7 @@ def plan_repo(repo, task):
     t = slugify(task)
     if git(path, "rev-parse", "--show-toplevel").stdout.strip() != path:
         raise Refused(f"{path} isn't the top of a git repository, so it can't have a worktree")
-    wt = os.path.join(ROOT, f"{base}-worktrees", t)
+    wt = os.path.join(os.path.dirname(path), f"{base}-worktrees", t)
     if os.path.lexists(wt):
         raise Refused(f"{wt} already exists")
     if git(path, "rev-parse", "--verify", "--quiet", f"refs/heads/{t}").returncode == 0:
@@ -500,7 +623,7 @@ def plan_repo(repo, task):
             raise Refused(f"git worktree add failed: {r.stderr.strip()}")
         return wt
     return {"slug": f"{base_slug}-{t}", "tmux": f"{base_slug}-{t}", "dir": wt, "make": make,
-            "note": f"worktree of {base}, branch {t}"}
+            "note": f"worktree of {os.path.relpath(path, ROOT)}, branch {t}"}
 
 
 # ---------------------------------------------------------------- resuming
@@ -537,7 +660,23 @@ def transcript_cwd(path):
     return None
 
 
-def resume(session, prompt=None, any_session=False, fresh_groups=False):
+def transcript_title(path):
+    """The session's last title in its transcript, if it has one."""
+    title = None
+    with open(path) as f:
+        for line in f:
+            if '"custom-title"' not in line:
+                continue
+            try:
+                title = json.loads(line).get("customTitle") or title
+            except ValueError:
+                pass
+    return title
+
+
+def resume(session, prompt=None, fresh_groups=False):
+    """Resume a stopped session: one this tool started (by ID, name or tmux
+    name), or any session on this machine by its ID."""
     with Lock():
         try:
             check_rate()
@@ -551,19 +690,25 @@ def resume(session, prompt=None, any_session=False, fresh_groups=False):
                 rec = ours[sid]
                 name, cwd, tmux_name = rec["name"], rec["dir"], rec["tmux"]
                 fresh_groups = fresh_groups or rec.get("fresh_groups", False)
-            elif any_session and re.fullmatch(r"[0-9a-f-]{36}", session):
+            elif re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                              session):
                 sid = session
                 path = transcript(sid)
                 cwd = path and transcript_cwd(path)
                 if not cwd:
-                    raise Refused(f"no transcript with a directory for {sid}")
+                    raise Refused(f"no transcript with a directory for {sid} on this machine")
                 base = re.sub(r"[^a-z0-9]+", "-", os.path.basename(cwd).lower()).strip("-")
-                name, tmux_name = f"{PREFIX}{base}", base
-            elif any_session:
-                raise Refused("with --any, give the session ID")
+                title = transcript_title(path)
+                # Keep its name if it was named here; one from another machine
+                # gets this machine's prefix.
+                if title and title.startswith(PREFIX):
+                    name = title
+                    tmux_name = title[len(PREFIX):] or base
+                else:
+                    name, tmux_name = f"{PREFIX}{base}", base
             else:
-                raise Refused(f"{session} wasn't started by claude-box-sessions; resuming "
-                              "other sessions needs the user (ask the coordinator)")
+                raise Refused(f"no session {session} started by claude-box-sessions; give "
+                              "the session ID to resume another")
             if any(s["sessionId"] == sid for s in running_sessions()):
                 raise Refused(f"{sid} is already running")
             if not transcript(sid):
@@ -580,8 +725,8 @@ def resume(session, prompt=None, any_session=False, fresh_groups=False):
                                        *(["--permission-mode", mode] if mode else []),
                                        "--remote-control", name], fresh_groups)
         log("resumed", name=name, sessionId=sid, dir=cwd, tmux=tmux_name, pane=pane,
-            any=any_session, fresh_groups=fresh_groups)
-    d = wait_ready(pane, accept_trust=False)
+            fresh_groups=fresh_groups)
+    d = wait_ready(pane, accept_trust=True)
     result = {"name": name, "dir": cwd, "tmux": tmux_name, "pane": pane, "sessionId": sid}
     if d.get("name") != name:
         tmux("send-keys", "-t", pane, "-l", f"/rename {name}")
@@ -624,20 +769,25 @@ TOOLS = [
     {"name": "start_session",
      "description": "Start a new Claude Remote Control session in a detached byobu-tmux "
                     "session. Give `name` for a new project (a new empty directory under the "
-                    f"project root {ROOT}, refused if it exists), or `repo` (a directory "
-                    "directly under the root) to start there; "
+                    f"project root {ROOT}, refused if it exists), or `repo` to start in a "
+                    "repository: a path under the root, a name or owner/name (if several "
+                    "checkouts match, it lists them: ask the user which), or a clone URL "
+                    "(cloned if there's no checkout); "
                     "if a session already runs there, also give `task` for a new git worktree "
                     "and branch. Optional first `prompt`, a `note` for the sessions table, and "
                     "`fresh_groups` when it needs groups added since login (kvm, libvirt). "
-                    "Rate-limited and logged. It doesn't clone or create repositories or remotes.",
+                    "Rate-limited and logged. It never creates repositories or remotes.",
      "inputSchema": {"type": "object", "properties": {
          "name": {"type": "string"}, "repo": {"type": "string"}, "task": {"type": "string"},
+         "git": {"type": "boolean",
+                 "description": "For a new project: make it a git repository (default "
+                                "from this machine's settings). Never makes a remote."},
          "prompt": {"type": "string"}, "note": {"type": "string"},
          "fresh_groups": {"type": "boolean"}}}},
     {"name": "resume_session",
-     "description": "Resume a stopped session that this tool started (by session ID, name or "
-                    "tmux name), with an optional prompt. Other "
-                    "sessions need the user: ask the coordinator.",
+     "description": "Resume a stopped session, with an optional prompt: one this tool "
+                    "started by its session ID, name or tmux name, or any other session on "
+                    "this machine by its session ID. Refused if it's already running.",
      "inputSchema": {"type": "object", "properties": {
          "session": {"type": "string"}, "prompt": {"type": "string"}},
          "required": ["session"]}},
@@ -652,7 +802,7 @@ def call_tool(name, args):
     if name == "start_session":
         return start(name=args.get("name"), repo=args.get("repo"), task=args.get("task"),
                      prompt=args.get("prompt"), note=args.get("note"),
-                     fresh_groups=bool(args.get("fresh_groups")))
+                     fresh_groups=bool(args.get("fresh_groups")), git_init=args.get("git"))
     if name == "resume_session":
         return resume(args["session"], prompt=args.get("prompt"))
     raise Refused(f"no tool {name}")
@@ -727,11 +877,11 @@ def main():
     p.add_argument("--prompt")
     p.add_argument("--note")
     p.add_argument("--fresh-groups", action="store_true")
+    p.add_argument("--no-git", dest="git_init", action="store_false", default=None,
+                   help="don't make a new project a git repository")
     p = sub.add_parser("resume")
     p.add_argument("session")
     p.add_argument("--prompt")
-    p.add_argument("--any", action="store_true",
-                   help="resume a session this tool didn't start (only with the user's OK)")
     p.add_argument("--fresh-groups", action="store_true")
     sub.add_parser("mcp")
     a = ap.parse_args()
@@ -744,10 +894,11 @@ def main():
         elif a.cmd == "start":
             print(json.dumps(start(name=a.name, repo=a.repo, task=a.task,
                                    prompt=read_prompt(a.prompt) if a.prompt else None,
-                                   note=a.note, fresh_groups=a.fresh_groups), indent=1))
+                                   note=a.note, fresh_groups=a.fresh_groups,
+                                   git_init=a.git_init), indent=1))
         elif a.cmd == "resume":
             print(json.dumps(resume(a.session, read_prompt(a.prompt) if a.prompt else None,
-                                    any_session=a.any, fresh_groups=a.fresh_groups), indent=1))
+                                    fresh_groups=a.fresh_groups), indent=1))
         elif a.cmd == "mcp":
             serve_mcp()
     except Refused as e:

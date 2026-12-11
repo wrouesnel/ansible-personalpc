@@ -63,10 +63,10 @@ and `claude-coordinator.path` with `systemctl --user`.
 `claude-box-sessions` starts, lists, finds and resumes sessions the way the
 coordinator does: a new project or a git worktree under `~/src`, in detached
 byobu-tmux, with each action logged. It's rate-limited, never stops a session,
-and only resumes the ones it started. It comes with `claude_box`;
+and resumes any stopped session. It comes with `claude_box`;
 `claude_box_sessions: true` installs it without the coordinator, and
 `claude_box_sessions_mcp: true` registers it as an MCP server for every
-session. Its behaviour on a given machine (sessions table, trust prompt,
+session. Its behaviour on a given machine (sessions table, project root,
 fresh groups, permission mode) is set by the `claude_box_sessions_*`
 variables in `defaults.yml`. Run `claude-box-sessions --help` for details.
 

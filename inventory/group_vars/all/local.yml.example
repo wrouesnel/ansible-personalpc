@@ -63,9 +63,8 @@ network:
 # (on by itself wherever claude_box is). See defaults.yml for the settings.
 #claude_box_sessions: true
 #claude_box_sessions_mcp: true
-#claude_box_sessions_table: "~/coordinator/SESSIONS-{{ ansible_hostname }}.md"
 #claude_box_sessions_fresh_groups_command: ~/bin/with-fresh-groups
-#claude_box_sessions_resume_permission_mode: bypassPermissions
+#claude_box_sessions_layout: upstream
 
 # Hourly restic backup of Claude Code's transcripts (needs zfs_snapshots).
 #claude_backup_repository: s3:https://s3.example.com/bucket/transcripts
