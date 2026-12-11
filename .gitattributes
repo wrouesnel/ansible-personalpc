@@ -1,0 +1,2 @@
+# Show the example settings file as YAML on GitHub (and in other linguist-based viewers).
+inventory/group_vars/all/local.yml.example linguist-language=YAML
