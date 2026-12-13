@@ -10,6 +10,8 @@ and a coordinator restarted after that never comes up. This reads only the
 expiry times from ~/.claude/.credentials.json, never the tokens, and alerts
 through host-alert: high priority within --warn-days (default 3), urgent once
 it has expired or the sign-in is missing. At most one alert a day per level.
+Where Claude Code uses Bedrock, Vertex or Foundry there's no sign-in to
+expire, so it does nothing.
 """
 import argparse
 import json
@@ -21,8 +23,34 @@ import time
 
 HOME = os.path.expanduser("~")
 CREDS = os.path.join(HOME, ".claude", ".credentials.json")
+SETTINGS = os.path.join(HOME, ".claude", "settings.json")
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".local/state")),
                      "claude-login-check")
+# Set (in the environment or settings.json's env) when Claude Code uses a
+# cloud provider's credentials instead of a claude.ai sign-in.
+PROVIDER_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
+
+
+def cloud_provider():
+    """The provider variable that's on, if Claude Code doesn't use a sign-in."""
+    env = dict(os.environ)
+    try:
+        with open(SETTINGS) as f:
+            env.update(json.load(f).get("env") or {})
+    except (OSError, ValueError):
+        pass
+    for var in PROVIDER_VARS:
+        if str(env.get(var, "")).strip().lower() not in ("", "0", "false", "no"):
+            return var
+    return None
+
+
+def clear_alerts():
+    for level in (4, 5):
+        try:
+            os.unlink(os.path.join(STATE, f"alerted-{level}"))
+        except FileNotFoundError:
+            pass
 
 
 def alert(level, title, message):
@@ -45,6 +73,12 @@ def main():
     host = socket.gethostname().split(".")[0]
     fix = "Sign in again with `claude-box-login` (or /login in any session)."
 
+    provider = cloud_provider()
+    if provider:
+        print(f"{provider} is set: Claude Code uses the provider's credentials, not a sign-in.")
+        clear_alerts()
+        return
+
     try:
         with open(CREDS) as f:
             oauth = json.load(f).get("claudeAiOauth") or {}
@@ -65,11 +99,7 @@ def main():
               f"About {left / 86400:.1f} days left. {fix}")
     else:
         # Fine again (e.g. after a new sign-in): let the next warning through.
-        for level in (4, 5):
-            try:
-                os.unlink(os.path.join(STATE, f"alerted-{level}"))
-            except FileNotFoundError:
-                pass
+        clear_alerts()
 
 
 if __name__ == "__main__":
