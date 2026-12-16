@@ -23,8 +23,11 @@ if ! byobu-tmux has-session -t "=$N" 2>/dev/null; then
     # Resume the coordinator's last conversation if there's one to resume. Tool
     # commands run at the normal OOM score, not its protected one.
     ID="$(claude-session-state coordinator-id || true)"
+    # No Remote Control where Claude Code uses Bedrock, Vertex or Foundry.
+    RC="--remote-control '$N' "
+    if claude-session-state cloud-provider; then RC=; fi
     byobu-tmux new-session -d -s "$N" -c "$HOME/claude" \
-        "CLAUDE_CODE_SHELL_PREFIX=$HOME/bin/claude-oom-default claude ${ID:+--resume '$ID' }--remote-control '$N' -n '$N' --permission-mode bypassPermissions"
+        "CLAUDE_CODE_SHELL_PREFIX=$HOME/bin/claude-oom-default claude ${ID:+--resume '$ID' }$RC-n '$N' --permission-mode bypassPermissions"
     echo "started byobu-tmux session '$N'${ID:+, resuming $ID}"
 fi
 

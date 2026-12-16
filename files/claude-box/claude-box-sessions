@@ -26,8 +26,10 @@ start --repo <repo> [--task <task>]
     <repo>-<task>). Refuses an existing branch, directory or tmux session.
     It never creates repositories or remotes.
 
-Either way it accepts the folder trust prompt, waits for the Remote Control
-link, sends the first prompt if given, and adds a row to the sessions table.
+Either way it accepts the folder trust prompt, waits for the session to come
+up (and for its Remote Control link, except on Bedrock, Vertex or Foundry,
+where Remote Control isn't available), sends the first prompt if given, and
+adds a row to the sessions table.
 
 resume
     A stopped session: one this tool started, by ID, name or tmux name, or
@@ -128,6 +130,35 @@ SLUG_MAX = 48
 # How long to wait for each step of a start.
 TRUST_WAIT = 30
 READY_WAIT = 90
+
+
+def cloud_provider():
+    """The provider variable that's on (in the environment or settings.json's
+    env) when Claude Code uses Bedrock, Vertex or Foundry instead of a claude.ai
+    sign-in. Remote Control isn't available then."""
+    env = dict(os.environ)
+    try:
+        with open(os.path.join(HOME, ".claude", "settings.json")) as f:
+            env.update(json.load(f).get("env") or {})
+    except (OSError, ValueError):
+        pass
+    for var in ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"):
+        if str(env.get(var, "")).strip().lower() not in ("", "0", "false", "no"):
+            return var
+    return None
+
+
+REMOTE_CONTROL = cloud_provider() is None
+
+
+def remote_control(name):
+    """claude's Remote Control arguments for a session called name, if it has any."""
+    return ["--remote-control", name] if REMOTE_CONTROL else []
+
+
+def link_for(d):
+    bridge = (d or {}).get("bridgeSessionId")
+    return f"https://claude.ai/code/{bridge}" if bridge else None
 
 
 class Refused(Exception):
@@ -241,7 +272,6 @@ def running_sessions():
             continue
         if proc_start(d.get("pid")) != str(d.get("procStart")):
             continue
-        bridge = d.get("bridgeSessionId")
         out.append({
             "name": d.get("name"),
             "status": d.get("status"),
@@ -249,7 +279,7 @@ def running_sessions():
             "tmux": d.get("tmux"),
             "pid": d.get("pid"),
             "sessionId": d.get("sessionId"),
-            "link": f"https://claude.ai/code/{bridge}" if bridge else None,
+            "link": link_for(d),
         })
     return sorted(out, key=lambda s: (s["name"] or "", s["pid"] or 0))
 
@@ -330,8 +360,8 @@ def record_for(pane):
 
 
 def wait_ready(pane, accept_trust):
-    """Accept the trust prompt if it shows, then wait until Claude is idle with
-    a Remote Control link. Returns its session record."""
+    """Accept the trust prompt if it shows, then wait until Claude is idle and,
+    where Remote Control is available, has its link. Returns its session record."""
     deadline = time.time() + READY_WAIT
     trust_deadline = time.time() + TRUST_WAIT
     trusted = False
@@ -340,7 +370,7 @@ def wait_ready(pane, accept_trust):
                           env=tmux_env()).returncode != 0:
             raise Refused("the session exited while starting")
         d = record_for(pane)
-        if d and d.get("bridgeSessionId") and d.get("status") == "idle":
+        if d and d.get("status") == "idle" and (d.get("bridgeSessionId") or not REMOTE_CONTROL):
             return d
         text = screen(pane)
         if accept_trust and not trusted and time.time() < trust_deadline \
@@ -417,7 +447,7 @@ def start(name=None, repo=None, task=None, prompt=None, note=None, git_init=None
         try:
             made = plan["make"]()
             pane = launch(plan["tmux"], plan["dir"],
-                          ["--remote-control", session_name, "-n", session_name])
+                          [*remote_control(session_name), "-n", session_name])
         except Refused as e:
             log("start-failed", name=session_name, dir=plan["dir"], reason=str(e))
             raise
@@ -430,7 +460,7 @@ def start(name=None, repo=None, task=None, prompt=None, note=None, git_init=None
         log("start-failed", name=session_name, tmux=plan["tmux"], reason=str(e))
         raise
     result["sessionId"] = d.get("sessionId")
-    result["link"] = f"https://claude.ai/code/{d['bridgeSessionId']}"
+    result["link"] = link_for(d)
     log("ready", name=session_name, sessionId=result["sessionId"], link=result["link"])
     if prompt:
         send_prompt(pane, prompt)
@@ -705,7 +735,7 @@ def resume(session, prompt=None):
         mode = CONF["resume_permission_mode"]
         pane = launch(tmux_name, cwd, ["--resume", sid,
                                        *(["--permission-mode", mode] if mode else []),
-                                       "--remote-control", name])
+                                       *remote_control(name)])
         log("resumed", name=name, sessionId=sid, dir=cwd, tmux=tmux_name, pane=pane)
     d = wait_ready(pane, accept_trust=True)
     result = {"name": name, "dir": cwd, "tmux": tmux_name, "pane": pane, "sessionId": sid}
@@ -715,7 +745,7 @@ def resume(session, prompt=None):
         result["renamed_from"] = d.get("name")
         time.sleep(3)
         d = record_for(pane) or d
-    result["link"] = f"https://claude.ai/code/{d['bridgeSessionId']}"
+    result["link"] = link_for(d)
     if prompt:
         send_prompt(pane, prompt)
         result["prompt_sent"] = True
