@@ -12,7 +12,7 @@
 # - The tmux server gets no score: every session it starts would inherit it.
 set -euo pipefail
 
-N="$(hostname)-agent-coordinator"
+N="$("$(dirname "$0")/claude-session-state" coordinator-name)"
 MARKER="${XDG_CONFIG_HOME:-$HOME/.config}/claude-manager/oom-protect-coordinator"
 SCORE=-900
 SCOPE_MIN=1G

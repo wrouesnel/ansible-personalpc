@@ -80,7 +80,7 @@
     vars:
       settings:
         root: "{{ claude_box_sessions_root }}"
-        name_prefix: "{{ claude_box_sessions_name_prefix }}"
+        name_prefix: "{{ (claude_box_name ~ '-') if claude_box_sessions_name_prefix is none else claude_box_sessions_name_prefix }}"
         table: "{{ claude_box_sessions_table }}"
         table_commit: "{{ claude_box_sessions_table_commit | bool }}"
         resume_permission_mode: "{{ claude_box_sessions_resume_permission_mode }}"

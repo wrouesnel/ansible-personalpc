@@ -13,7 +13,7 @@ Type=exec
 ExecStart=%h/bin/claude-coordinator --watch
 # On a deliberate stop, close only this session. ExecStop also runs when the
 # watcher exits by itself; MAINPID is empty then, so leave the session alone.
-ExecStop=/bin/sh -c '[ -n "$MAINPID" ] || exit 0; byobu-tmux kill-session -t "=$(hostname)-agent-coordinator" 2>/dev/null || true'
+ExecStop=/bin/sh -c '[ -n "$MAINPID" ] || exit 0; byobu-tmux kill-session -t "=$(%h/bin/claude-session-state coordinator-name)" 2>/dev/null || true'
 # Leave the tmux server alone when stopping or restarting.
 KillMode=process
 Restart=on-failure

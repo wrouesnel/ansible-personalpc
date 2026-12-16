@@ -15,7 +15,7 @@ echo "== Claude"
 if claude auth status 2>/dev/null | grep -q '"loggedIn": true'; then
     echo "already signed in"
 elif claude auth login; then
-    echo "The coordinator session is starting: byobu-tmux attach -t $(hostname)-agent-coordinator"
+    echo "The coordinator session is starting: byobu-tmux attach -t $("$(dirname "$0")/claude-session-state" coordinator-name)"
 else
     echo "Claude sign-in didn't finish. Run claude-box-login again to retry." >&2
 fi

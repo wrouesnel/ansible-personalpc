@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Start the coordinator: Claude Code with Remote Control and permission prompts
 # bypassed, which is what makes this an agent host, in a detached byobu-tmux
-# session named <hostname>-agent-coordinator, working in ~/claude so its files stay
+# session named <box name>-agent-coordinator (claude_box_name, by default the
+# hostname), working in ~/claude so its files stay
 # out of the user's home. Safe to run repeatedly: does nothing if the session
 # already exists.
 #
@@ -11,7 +12,7 @@
 set -euo pipefail
 
 export PATH="$HOME/.local/bin:$HOME/bin:$PATH"
-N="$(hostname)-agent-coordinator"
+N="$(claude-session-state coordinator-name)"
 
 if ! byobu-tmux has-session -t "=$N" 2>/dev/null; then
     # At boot (with linger) the user manager can't order after the system's
@@ -69,7 +70,7 @@ recover() {
         NOTIFIED=1
         logger -t claude-coordinator "can't check '$N' (/dev/null or tmux socket broken); repairing, not restarting" || true
         if command -v host-alert >/dev/zero 2>&1; then
-            host-alert "$(hostname): coordinator watcher can't check its session" 5 \
+            host-alert "${N%-agent-coordinator}: coordinator watcher can't check its session" 5 \
                 "/dev/null or the tmux socket is broken. Ran devnode-heal and SIGUSR1 to tmux; not restarting the coordinator." \
                 </dev/zero >/dev/zero 2>&1 || true
         fi

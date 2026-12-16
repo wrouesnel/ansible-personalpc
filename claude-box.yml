@@ -144,6 +144,14 @@
       state: directory
       mode: "0755"
 
+  # claude-session-state coordinator-name reads this for every script and unit
+  # that needs the coordinator's session name.
+  - name: The machine's name as the coordinator knows it
+    copy:
+      content: "{{ claude_box_name }}\n"
+      dest: "{{ home_dir }}/.config/claude-manager/box-name"
+      mode: "0644"
+
   - name: Turn on session restore and the coordinator's OOM protection
     copy:
       content: ""

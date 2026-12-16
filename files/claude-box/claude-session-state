@@ -4,6 +4,7 @@
   claude-session-state snapshot           record the running sessions
   claude-session-state restore [--dry-run]  resume recorded sessions that aren't running
   claude-session-state coordinator-id     print the coordinator's last session ID, if any
+  claude-session-state coordinator-name   print the coordinator's session name
   claude-session-state cloud-provider     succeed if Claude Code uses Bedrock, Vertex or
                                           Foundry here (so no Remote Control)
 
@@ -35,8 +36,16 @@ STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".l
 SNAPSHOT = os.path.join(STATE_DIR, "active-sessions.json")
 ENABLED = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")),
                        "claude-manager", "restore-sessions")
-COORDINATOR = subprocess.run(["hostname"], capture_output=True, text=True).stdout.strip() \
-    + "-agent-coordinator"
+# The machine's name as the coordinator knows it (claude_box_name, written by
+# claude-box.yml), or its hostname.
+try:
+    with open(os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")),
+                           "claude-manager", "box-name")) as f:
+        BOX_NAME = f.read().strip()
+except OSError:
+    BOX_NAME = ""
+BOX_NAME = BOX_NAME or subprocess.run(["hostname", "-s"], capture_output=True, text=True).stdout.strip()
+COORDINATOR = BOX_NAME + "-agent-coordinator"
 BATCH = int(os.environ.get("CLAUDE_RESTORE_BATCH", "6"))
 MIN_AVAIL_GB = float(os.environ.get("CLAUDE_RESTORE_MIN_AVAIL_GB", "24"))
 # How long a batch gets to come up before the next one starts anyway.
@@ -236,6 +245,8 @@ def main():
         restore("--dry-run" in args)
     elif args[:1] == ["coordinator-id"]:
         coordinator_id()
+    elif args[:1] == ["coordinator-name"]:
+        print(COORDINATOR)
     elif args[:1] == ["cloud-provider"]:
         sys.exit(0 if cloud_provider() else 1)
     else:
