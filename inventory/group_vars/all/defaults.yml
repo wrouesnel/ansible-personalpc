@@ -47,6 +47,9 @@ clevis_initramfs_network: ip=dhcp
 # A file to install as ~/.claude/CLAUDE.md, the user's instructions for every
 # Claude session (claude-code.yml). Empty leaves that file alone.
 claude_code_user_claude_md: ""
+# Whether Claude Code credits itself (a co-author trailer and session link)
+# in the commits and PRs it writes. false turns that off in ~/.claude/settings.json.
+claude_code_attribution: true
 
 # An agent host (claude-box.yml): a Claude coordinator session at boot, once the
 # user has signed in with claude-box-login. Off by default.

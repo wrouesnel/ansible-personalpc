@@ -70,3 +70,21 @@
       src: "{{ claude_code_user_claude_md }}"
       dest: "{{ home_dir }}/.claude/CLAUDE.md"
       backup: true
+
+  # Whether Claude Code adds its co-author trailer and session link to the
+  # commits and PRs it writes (claude_code_attribution). Left alone when on,
+  # Claude Code's default; off writes empty attribution text, plus the older
+  # includeCoAuthoredBy for versions that predate it.
+  - name: Turn off Claude attribution in commits and PRs
+    when: not (claude_code_attribution | bool)
+    script:
+      cmd: >-
+        files/claude-box/claude-setting.py {{ item.key }} {{ item.value | to_json | quote }}
+      executable: python3
+    loop:
+    - { key: attribution, value: { commit: "", pr: "" } }
+    - { key: includeCoAuthoredBy, value: false }
+    loop_control:
+      label: "{{ item.key }}"
+    register: claude_attribution
+    changed_when: "'changed' in claude_attribution.stdout"
