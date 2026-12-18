@@ -87,6 +87,9 @@ claude_box_sessions_rate_exempt: []
 # Warn (host-alert) this many days before Claude Code's sign-in expires,
 # on machines with claude-box-sessions.
 claude_login_warn_days: 3
+# Dismiss a session's notify-done notice when it gets a new prompt (a
+# UserPromptSubmit hook), so each session has at most one, and it's current.
+claude_box_sessions_clear_notice_on_prompt: true
 
 # agent-secrets (agent-secrets.yml): lets agent sessions find, use, request and
 # store secrets through one interface, as a command and an MCP server.
@@ -177,8 +180,14 @@ claude_backup_excludes:
 # capacity check, the coordinator's watcher) notify the user. Alerts always go
 # to the journal; host_alert_command, if set, also runs with /bin/sh as
 # host_alert_user, with ALERT_TITLE, ALERT_MESSAGE and ALERT_PRIORITY
-# (ntfy-style: 3 default, 4 high, 5 urgent).
+# (ntfy-style: 3 default, 4 high, 5 urgent), and whichever of these the
+# caller set: ALERT_TAGS, ALERT_LINK, ALERT_CHANNEL (e.g. "sessions" for
+# notify-done; empty for the machine's own alerts) and ALERT_ID (a later alert
+# with the same ID and channel replaces it).
 host_alert_command: ""
+# Optional: dismisses the alert with ALERT_ID on ALERT_CHANNEL
+# (host-alert --clear <id>; notify-done --clear, from a prompt hook).
+host_alert_clear_command: ""
 host_alert_user: "{{ lookup('env', 'USER') }}"
 
 # Repair /dev/null and the other basic device nodes if anything replaces or

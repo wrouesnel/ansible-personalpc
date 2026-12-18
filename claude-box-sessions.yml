@@ -102,3 +102,16 @@
       PATH: "{{ home_dir }}/.local/bin:{{ ansible_env.PATH }}"
     register: sessions_mcp
     changed_when: "'changed' in sessions_mcp.stdout"
+
+  # A session's notify-done notice is out of date once it has a new prompt,
+  # which usually means the user has answered it: this hook dismisses it then,
+  # so the next notice arrives fresh rather than silently updating the old one.
+  # Does nothing unless the machine has host_alert_clear_command.
+  - name: Dismiss a session's notice when it gets a new prompt
+    script:
+      cmd: >-
+        files/claude-box/claude-hook.py {{ '' if claude_box_sessions_clear_notice_on_prompt | bool else '--remove' }}
+        UserPromptSubmit {{ (user_dirs.bin ~ '/notify-done --clear') | quote }}
+      executable: python3
+    register: notice_hook
+    changed_when: "'changed' in notice_hook.stdout"

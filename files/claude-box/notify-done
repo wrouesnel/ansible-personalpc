@@ -3,20 +3,23 @@
 # them. Managed by ansible-personalpc (claude-box-sessions.yml).
 #
 #   notify-done [-w] <summary> [details | -]
+#   notify-done --clear
 #
 # The title is "<session name>: done" (or ": waiting on you" with -w, at high
 # priority), and the session's Remote Control link goes with it. It's sent
-# through host-alert, so it goes wherever the machine's alerts go
-# (host_alert_command), and is logged either way. A question that needs an
-# answer is better asked another way, if the machine has one.
+# through host-alert on its "sessions" channel, so it goes wherever the
+# machine's alerts go (host_alert_command), and is logged either way. Each
+# session has one notification: a new one replaces the last, and --clear
+# (run by a hook when the session gets a new prompt) dismisses it. A question
+# that needs an answer is better asked another way, if the machine has one.
 set -eu
 
-what=done tags=white_check_mark prio=3
-if [ "${1:-}" = -w ]; then what="waiting on you" tags=hourglass prio=4; shift; fi
-[ $# -ge 1 ] || { sed -n '2,11p' "$0" >&2; exit 2; }
-summary=$1
-details=${2:-}
-[ "$details" = - ] && details=$(cat)
+clear= what=done tags=white_check_mark prio=3
+case "${1:-}" in
+    -w) what="waiting on you" tags=hourglass prio=4; shift ;;
+    --clear) clear=1; shift ;;
+esac
+[ -n "$clear" ] || [ $# -ge 1 ] || { sed -n '2,14p' "$0" >&2; exit 2; }
 
 # The calling session: the nearest ancestor process with a session record.
 name= link=
@@ -36,7 +39,21 @@ name=${name:-$(basename "$PWD")}
 host=$(hostname)
 case "$name" in "$host"-*) ;; *) name="$host-$name" ;; esac
 
+# One notification per session, named after it (up to 64 of A-Z a-z 0-9 - _).
+ALERT_ID=$(printf '%s' "$name" | tr -c 'A-Za-z0-9_-' '_' | cut -c1-64)
+ALERT_CHANNEL=sessions
+export ALERT_ID ALERT_CHANNEL
 command -v host-alert >/dev/null 2>&1 || PATH=/usr/local/bin:$PATH
+
+if [ -n "$clear" ]; then
+    # From a prompt hook: don't hold up the prompt or print anything.
+    setsid -f host-alert --clear "$ALERT_ID" </dev/null >/dev/null 2>&1
+    exit 0
+fi
+
+summary=$1
+details=${2:-}
+[ "$details" = - ] && details=$(cat)
 message=$(printf '%s\n%s\n%s' "$summary" "$details" "$link" | sed '/^$/d')
 ALERT_TAGS=$tags ALERT_LINK=$link host-alert "$name: $what" "$prio" "$message"
 echo "notified: $name: $what"

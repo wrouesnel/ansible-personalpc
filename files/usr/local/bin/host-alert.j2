@@ -1,26 +1,63 @@
 #!/bin/bash
-# host-alert - tell the user something is wrong with this machine.
+# host-alert - tell the user something about this machine.
 # Managed by ansible-personalpc (host-alert.yml).
 #
 #   host-alert <title> <priority 1-5> [message | -]
+#   host-alert --clear <id>
 #
 # Always logs to the journal. If the machine has an alert command
 # (host_alert_command in local.yml), also runs it with /bin/sh as the alert
 # user (from root, via runuser), with ALERT_TITLE, ALERT_MESSAGE and
-# ALERT_PRIORITY (ntfy-style: 3 default, 4 high, 5 urgent) set. Exits 0
-# unless that command fails; never waits more than 30 seconds for it.
+# ALERT_PRIORITY (ntfy-style: 3 default, 4 high, 5 urgent) set. A failed
+# delivery is logged too. Exits 0 unless that command fails; never waits more
+# than 30 seconds for it.
 #
-# A caller can also set ALERT_TAGS (ntfy tags, e.g. white_check_mark) and
-# ALERT_LINK (a URL to open) in the environment; they're passed on as they
-# are, and the alert command can use them or not.
+# A caller can also set, and the alert command can use or ignore:
+#   ALERT_TAGS     ntfy tags, e.g. white_check_mark
+#   ALERT_LINK     a URL to open
+#   ALERT_CHANNEL  where it goes, e.g. "sessions" for notify-done; unset for
+#                  the machine's own alerts
+#   ALERT_ID       an alert with the same ID (and channel) replaces this one
+# --clear <id> dismisses the alert with that ID (and ALERT_CHANNEL), through
+# host_alert_clear_command if the machine has one; it isn't logged.
 set -u
 ALERT_USER={{ host_alert_user | quote }}
 ALERT_COMMAND={{ (host_alert_command | default('', true)) | quote }}
+ALERT_CLEAR_COMMAND={{ (host_alert_clear_command | default('', true)) | quote }}
 
-if [ $# -lt 2 ]; then
-    sed -n '2,17p' "$0" >&2
-    exit 2
+usage() { sed -n '2,22p' "$0" >&2; exit 2; }
+
+# Run a command as the alert user, with the alert's variables set.
+deliver() {
+    local cmd=$1
+    if [ "$(id -u)" = 0 ] && [ -n "$ALERT_USER" ] && [ "$ALERT_USER" != root ]; then
+        local uid
+        uid=$(id -u "$ALERT_USER") || return 1
+        timeout 30 runuser -u "$ALERT_USER" -- env \
+            HOME="$(getent passwd "$ALERT_USER" | cut -d: -f6)" \
+            XDG_RUNTIME_DIR="/run/user/$uid" \
+            ALERT_TITLE="$title" ALERT_MESSAGE="$message" ALERT_PRIORITY="$priority" \
+            ALERT_TAGS="${ALERT_TAGS:-}" ALERT_LINK="${ALERT_LINK:-}" \
+            ALERT_CHANNEL="${ALERT_CHANNEL:-}" ALERT_ID="${ALERT_ID:-}" \
+            /bin/sh -c "$cmd"
+    else
+        ALERT_TITLE="$title" ALERT_MESSAGE="$message" ALERT_PRIORITY="$priority" \
+            ALERT_TAGS="${ALERT_TAGS:-}" ALERT_LINK="${ALERT_LINK:-}" \
+            ALERT_CHANNEL="${ALERT_CHANNEL:-}" ALERT_ID="${ALERT_ID:-}" \
+            timeout 30 /bin/sh -c "$cmd"
+    fi
+}
+
+if [ "${1:-}" = --clear ]; then
+    [ $# -eq 2 ] && [ -n "$2" ] || usage
+    title= message= priority=
+    ALERT_ID=$2
+    [ -n "$ALERT_CLEAR_COMMAND" ] || exit 0
+    deliver "$ALERT_CLEAR_COMMAND"
+    exit
 fi
+
+[ $# -ge 2 ] || usage
 title=$1 priority=$2 message=${3:-}
 [ "$message" = - ] && message=$(cat)
 
@@ -29,14 +66,9 @@ logger -t host-alert -p "user.$([ "$priority" -ge 5 ] && echo crit || echo warni
 
 [ -n "$ALERT_COMMAND" ] || exit 0
 
-if [ "$(id -u)" = 0 ] && [ -n "$ALERT_USER" ] && [ "$ALERT_USER" != root ]; then
-    uid=$(id -u "$ALERT_USER") || exit 1
-    exec timeout 30 runuser -u "$ALERT_USER" -- env \
-        HOME="$(getent passwd "$ALERT_USER" | cut -d: -f6)" \
-        XDG_RUNTIME_DIR="/run/user/$uid" \
-        ALERT_TITLE="$title" ALERT_MESSAGE="$message" ALERT_PRIORITY="$priority" \
-        ALERT_TAGS="${ALERT_TAGS:-}" ALERT_LINK="${ALERT_LINK:-}" \
-        /bin/sh -c "$ALERT_COMMAND"
+deliver "$ALERT_COMMAND"
+rc=$?
+if [ "$rc" != 0 ]; then
+    logger -t host-alert -p user.err -- "couldn't deliver \"$title\": alert command exited $rc${ALERT_CHANNEL:+ (channel $ALERT_CHANNEL)}"
 fi
-ALERT_TITLE="$title" ALERT_MESSAGE="$message" ALERT_PRIORITY="$priority" \
-    ALERT_TAGS="${ALERT_TAGS:-}" ALERT_LINK="${ALERT_LINK:-}" exec timeout 30 /bin/sh -c "$ALERT_COMMAND"
+exit "$rc"
