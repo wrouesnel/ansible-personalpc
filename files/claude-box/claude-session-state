@@ -4,6 +4,9 @@
   claude-session-state snapshot           record the running sessions
   claude-session-state restore [--dry-run]  resume recorded sessions that aren't running
   claude-session-state coordinator-id     print the coordinator's last session ID, if any
+  claude-session-state coordinator-name   print the coordinator's session name
+  claude-session-state cloud-provider     succeed if Claude Code uses Bedrock, Vertex or
+                                          Foundry here (so no Remote Control)
 
 Claude Code keeps one ~/.claude/sessions/<pid>.json per running process, with
 its session ID, name, directory and tmux target, and removes it when the
@@ -15,6 +18,10 @@ shutdown aren't dropped.
 
 The snapshot is machine-local: $XDG_STATE_HOME/claude-manager/active-sessions.json.
 Restoring only happens where ~/.config/claude-manager/restore-sessions exists.
+Sessions come back in batches (CLAUDE_RESTORE_BATCH, default 6). Before each
+batch it waits until MemAvailable is at least CLAUDE_RESTORE_MIN_AVAIL_GB
+(default 24), and it lets each batch come up before starting the next, so a
+machine bringing back many sessions doesn't run out of memory doing it.
 """
 import glob
 import json
@@ -29,8 +36,55 @@ STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.join(HOME, ".l
 SNAPSHOT = os.path.join(STATE_DIR, "active-sessions.json")
 ENABLED = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")),
                        "claude-manager", "restore-sessions")
-COORDINATOR = subprocess.run(["hostname"], capture_output=True, text=True).stdout.strip() \
-    + "-agent-coordinator"
+# The machine's name as the coordinator knows it (claude_box_name, written by
+# claude-box.yml), or its hostname.
+try:
+    with open(os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")),
+                           "claude-manager", "box-name")) as f:
+        BOX_NAME = f.read().strip()
+except OSError:
+    BOX_NAME = ""
+BOX_NAME = BOX_NAME or subprocess.run(["hostname", "-s"], capture_output=True, text=True).stdout.strip()
+COORDINATOR = BOX_NAME + "-agent-coordinator"
+BATCH = int(os.environ.get("CLAUDE_RESTORE_BATCH", "6"))
+MIN_AVAIL_GB = float(os.environ.get("CLAUDE_RESTORE_MIN_AVAIL_GB", "24"))
+# How long a batch gets to come up before the next one starts anyway.
+BATCH_WAIT = 120
+
+
+def cloud_provider():
+    """True when Claude Code uses Bedrock, Vertex or Foundry (in the environment
+    or settings.json's env) rather than a claude.ai sign-in: no Remote Control."""
+    env = dict(os.environ)
+    try:
+        with open(os.path.join(HOME, ".claude", "settings.json")) as f:
+            env.update(json.load(f).get("env") or {})
+    except (OSError, ValueError):
+        pass
+    return any(str(env.get(v, "")).strip().lower() not in ("", "0", "false", "no")
+               for v in ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"))
+
+
+def mem_avail_gb():
+    with open("/proc/meminfo") as f:
+        for line in f:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 1024 / 1024
+    return float("inf")
+
+
+def running_ids():
+    """Session IDs of the Claude processes running now, with their status."""
+    out = {}
+    for path in glob.glob(os.path.join(HOME, ".claude/sessions/*.json")):
+        try:
+            with open(path) as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if alive(d):
+            out[d.get("sessionId")] = d.get("status")
+    return out
 
 
 def proc_start(pid):
@@ -144,6 +198,7 @@ def restore(dry_run):
     if not os.path.exists(ENABLED):
         print(f"session restore is off on this machine ({ENABLED} doesn't exist)")
         return
+    todo = []
     for e in load():
         name, tmux, sid, cwd = e["name"], e["tmux"], e["sessionId"], e["cwd"]
         if name == COORDINATOR:
@@ -153,13 +208,33 @@ def restore(dry_run):
         if not name or not os.path.isdir(cwd) or not transcript_exists(sid):
             print(f"skip {tmux}: missing name, directory or transcript ({cwd}, {sid})")
             continue
-        cmd = (f"claude --resume '{sid}' --remote-control '{name}' -n '{name}'"
-               " --permission-mode bypassPermissions")
-        print(f"resume {tmux} ({name}) in {cwd}")
-        if dry_run:
-            continue
-        subprocess.run(["byobu-tmux", "new-session", "-d", "-s", tmux, "-c", cwd, cmd], check=False)
-        time.sleep(3)  # stagger the startups
+        todo.append(e)
+    rc = "" if cloud_provider() else " --remote-control '{name}'"
+    for i in range(0, len(todo), BATCH):
+        while not dry_run and mem_avail_gb() < MIN_AVAIL_GB:
+            print(f"waiting: MemAvailable {mem_avail_gb():.1f}G < {MIN_AVAIL_GB:g}G", flush=True)
+            time.sleep(30)
+        started = []
+        for e in todo[i:i + BATCH]:
+            name, tmux, sid, cwd = e["name"], e["tmux"], e["sessionId"], e["cwd"]
+            # Something else may have brought it back since the scan above.
+            if sid in running_ids() or tmux_has(tmux):
+                continue
+            cmd = (f"claude --resume '{sid}'" + rc.format(name=name) + f" -n '{name}'"
+                   " --permission-mode bypassPermissions")
+            print(f"resume {tmux} ({name}) in {cwd}", flush=True)
+            if dry_run:
+                continue
+            subprocess.run(["byobu-tmux", "new-session", "-d", "-s", tmux, "-c", cwd, cmd], check=False)
+            started.append(sid)
+            time.sleep(3)  # stagger the startups
+        # Let the batch come up (or give up on it) before the next one.
+        deadline = time.time() + BATCH_WAIT
+        while started and time.time() < deadline:
+            live = running_ids()
+            started = [sid for sid in started if live.get(sid) not in ("idle", "waiting")]
+            if started:
+                time.sleep(5)
 
 
 def main():
@@ -170,6 +245,10 @@ def main():
         restore("--dry-run" in args)
     elif args[:1] == ["coordinator-id"]:
         coordinator_id()
+    elif args[:1] == ["coordinator-name"]:
+        print(COORDINATOR)
+    elif args[:1] == ["cloud-provider"]:
+        sys.exit(0 if cloud_provider() else 1)
     else:
         sys.exit(__doc__)
 

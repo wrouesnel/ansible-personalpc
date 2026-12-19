@@ -54,6 +54,9 @@ claude_code_attribution: true
 # An agent host (claude-box.yml): a Claude coordinator session at boot, once the
 # user has signed in with claude-box-login. Off by default.
 claude_box: false
+# The machine's name as the coordinator knows it: its session is
+# <name>-agent-coordinator and its sessions table SESSIONS-<name>.md.
+claude_box_name: "{{ ansible_hostname }}"
 # A git repo to clone as the coordinator's working directory (~/claude), for
 # its instructions and sessions tables. Empty: just a directory.
 claude_box_coordinator_repo: ""
@@ -66,12 +69,12 @@ claude_remote_control_at_startup: true
 # sessions like an agent coordinator. Installed where this or claude_box is
 # on; _mcp also registers it as a user-scope MCP server for every session.
 # The sessions table goes in the coordinator's directory, and is committed
-# if that's a git repo. name_prefix ~ means "<hostname>-".
+# if that's a git repo. name_prefix ~ means "<claude_box_name>-"; "" for none.
 claude_box_sessions: false
 claude_box_sessions_mcp: false
 claude_box_sessions_root: "{{ home_dir }}/src"
 claude_box_sessions_name_prefix: ~
-claude_box_sessions_table: "{{ home_dir }}/claude/SESSIONS-{{ ansible_hostname }}.md"
+claude_box_sessions_table: "{{ home_dir }}/claude/SESSIONS-{{ claude_box_name }}.md"
 claude_box_sessions_table_commit: true
 claude_box_sessions_resume_permission_mode: bypassPermissions
 claude_box_sessions_worktrees: true
